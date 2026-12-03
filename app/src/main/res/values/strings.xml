@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">محمد ﷺ</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_duas">الأدعية</string>
+    <string name="nav_quran">القرآن</string>
+    <string name="nav_hadith">الحديث</string>
+    <string name="nav_seerah">السيرة</string>
+    <string name="nav_prayer">الصلاة والقبلة</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="search_hint">ابحث في الأدعية، القرآن، الحديث، السيرة...</string>
+    <string name="loading_message">جاري التحميل...</string>
+    <string name="retry_button">إعادة المحاولة</string>
+    <string name="cd_back">رجوع</string>
+    <string name="cd_search">بحث</string>
+    <string name="cd_settings">الإعدادات</string>
+    <string name="cd_bookmarks">المفضلة والملاحظات</string>
+    <string name="cd_play_pause">تشغيل أو إيقاف</string>
+    <string name="cd_listen_tts">استمع للنص</string>
+    <string name="cd_copy">نسخ</string>
+    <string name="cd_share">مشاركة</string>
+    <string name="cd_bookmark">حفظ في المفضلة</string>
+    <string name="cd_qibla_compass">بوصلة اتجاه القبلة</string>
+</resources>
