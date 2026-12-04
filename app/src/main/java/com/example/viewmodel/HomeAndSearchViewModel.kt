@@ -69,8 +69,7 @@ class HomeAndSearchViewModel(
   val allNotes: StateFlow<List<PersonalNoteEntity>> = userRecordsDao.observeAllNotes()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-  val settings: StateFlow<UserSettings> = settingsDataStore.settingsFlow
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+  val settings: StateFlow<UserSettings> = settingsDataStore.settingsState
 
   private val _searchState = MutableStateFlow(UnifiedSearchUiState())
   val searchState: StateFlow<UnifiedSearchUiState> = _searchState.asStateFlow()
@@ -157,10 +156,14 @@ class SettingsViewModel(
   private val appContext: android.content.Context,
   private val settingsDataStore: SettingsDataStore,
   private val ttsManager: ArabicTtsManager,
+  private val userRecordsDao: UserRecordsDao,
+  private val dailyProgressDao: com.example.data.local.DailyProgressDao,
+  private val cacheAdminDao: com.example.data.local.CacheAdminDao,
 ) : ViewModel() {
 
-  val settings: StateFlow<UserSettings> = settingsDataStore.settingsFlow
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+  val settings: StateFlow<UserSettings> = settingsDataStore.settingsState
+  val ttsState: StateFlow<com.example.service.TtsUiState> = ttsManager.state
+  val adhanIsPlaying: StateFlow<Boolean> = com.example.service.AdhanPlaybackService.isPlaying
 
   fun setThemeMode(mode: AppThemeMode) {
     viewModelScope.launch { settingsDataStore.updateThemeMode(mode) }
@@ -186,6 +189,18 @@ class SettingsViewModel(
     viewModelScope.launch { settingsDataStore.updateKeepScreenOn(enabled) }
   }
 
+  fun setBlueLightEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsDataStore.updateBlueLightEnabled(enabled) }
+  }
+
+  fun setBlueLightIntensity(intensity: Float) {
+    viewModelScope.launch { settingsDataStore.updateBlueLightIntensity(intensity) }
+  }
+
+  fun setBlueLightAutoSchedule(autoSchedule: Boolean) {
+    viewModelScope.launch { settingsDataStore.updateBlueLightAutoSchedule(autoSchedule) }
+  }
+
   fun setBlueLightFilter(enabled: Boolean, intensity: Float, autoSchedule: Boolean) {
     viewModelScope.launch {
       settingsDataStore.updateBlueLightFilter(enabled, intensity, autoSchedule)
@@ -196,13 +211,44 @@ class SettingsViewModel(
     viewModelScope.launch { settingsDataStore.updateReciter(reciterId) }
   }
 
+  fun setOfflinePreferredReciter(reciterId: String) {
+    viewModelScope.launch { settingsDataStore.updateOfflinePreferredReciter(reciterId) }
+  }
+
+  fun setDownloadQualityKbps(kbps: Int) {
+    viewModelScope.launch { settingsDataStore.updateDownloadQualityKbps(kbps) }
+  }
+
+  fun setCustomDownloadTreeUri(uri: String) {
+    viewModelScope.launch { settingsDataStore.updateCustomDownloadTreeUri(uri) }
+  }
+
+  fun markPermissionsPromptShown() {
+    viewModelScope.launch { settingsDataStore.updatePermissionsPromptShown(true) }
+  }
+
   fun setDefaultTafsir(tafsirId: String) {
-    val cur = settings.value
-    viewModelScope.launch { settingsDataStore.updateTafsirs(tafsirId, cur.secondaryTafsirId) }
+    viewModelScope.launch { settingsDataStore.updateDefaultTafsir(tafsirId) }
   }
 
   fun setDefaultQuranViewMode(modeName: String) {
     viewModelScope.launch { settingsDataStore.updateDefaultQuranViewMode(modeName) }
+  }
+
+  fun setRepeatSurah(enabled: Boolean) {
+    viewModelScope.launch { settingsDataStore.updateRepeatSurah(enabled) }
+  }
+
+  fun setAutoNextSurah(enabled: Boolean) {
+    viewModelScope.launch { settingsDataStore.updateAutoNextSurah(enabled) }
+  }
+
+  fun setAyahRepeatCount(count: Int) {
+    viewModelScope.launch { settingsDataStore.updateAyahRepeatCount(count) }
+  }
+
+  fun setPlaybackSpeed(speed: Float) {
+    viewModelScope.launch { settingsDataStore.updatePlaybackSpeed(speed) }
   }
 
   fun setPlayerSettings(
@@ -217,59 +263,91 @@ class SettingsViewModel(
   }
 
   fun setTtsSpeed(speed: Float) {
-    ttsManager.setSpeed(speed)
-    viewModelScope.launch { settingsDataStore.updateTtsSpeed(speed) }
+    val clamped = speed.coerceIn(0.5f, 2.0f)
+    ttsManager.setSpeed(clamped)
+    viewModelScope.launch { settingsDataStore.updateTtsSpeed(clamped) }
+  }
+
+  fun setTtsEngineTier(tier: com.example.service.tts.TtsEngineTier) {
+    ttsManager.setEngineTier(tier)
+    viewModelScope.launch { settingsDataStore.updateTtsEngineTier(tier.id) }
+  }
+
+  fun retryPiperEngine() {
+    ttsManager.retryPiperInitialization()
+  }
+
+  fun switchToSystemTtsEngine(replayLastIfErrored: Boolean = true) {
+    ttsManager.switchToSystemEngine(replayLastIfErrored = replayLastIfErrored)
+    val resolvedTierId = ttsManager.state.value.selectedEngineTier.id
+    viewModelScope.launch {
+      settingsDataStore.updateTtsEngineTier(resolvedTierId)
+    }
+  }
+
+  fun openSystemTtsSettings() {
+    ttsManager.openSystemTtsSettings()
   }
 
   fun setShowDiacriticsInExplanations(enabled: Boolean) {
     viewModelScope.launch { settingsDataStore.updateDiacriticsInExplanations(enabled) }
   }
 
+  fun setNeuralVoiceId(voiceId: String) {
+    val cur = settings.value
+    ttsManager.syncPreferences(cur.ttsSpeed, voiceId, cur.neuralDeepPitchEnabled, cur.ttsEngineTierId)
+    viewModelScope.launch { settingsDataStore.updateNeuralVoiceId(voiceId) }
+  }
+
+  fun setNeuralDeepPitch(deepPitch: Boolean) {
+    val cur = settings.value
+    ttsManager.syncPreferences(cur.ttsSpeed, cur.neuralVoiceId, deepPitch, cur.ttsEngineTierId)
+    viewModelScope.launch { settingsDataStore.updateNeuralDeepPitch(deepPitch) }
+  }
+
   fun setNeuralVoice(voiceId: String, deepPitch: Boolean) {
     val cur = settings.value
-    ttsManager.syncPreferences(cur.ttsSpeed, voiceId, deepPitch)
+    ttsManager.syncPreferences(cur.ttsSpeed, voiceId, deepPitch, cur.ttsEngineTierId)
     viewModelScope.launch { settingsDataStore.updateNeuralVoice(voiceId, deepPitch) }
   }
 
   fun testNeuralVoice() {
     val cur = settings.value
-    ttsManager.syncPreferences(cur.ttsSpeed, cur.neuralVoiceId, cur.neuralDeepPitchEnabled)
-    ttsManager.speakOrToggle(
-      id = "settings_voice_preview",
-      text = "عَنْ أَبِي هُرَيْرَةَ رَضِيَ اللَّهُ عَنْهُ قَالَ: قَالَ رَسُولُ اللَّهِ صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ: كَلِمَتَانِ خَفِيفَتَانِ عَلَى اللِّسَانِ، ثَقِيلَتَانِ فِي الْمِيزَانِ، حَبِيبَتَانِ إِلَى الرَّحْمَٰنِ: سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ.",
-      speed = cur.ttsSpeed,
-      title = "تجربة صوت القارئ الرجولي",
-    )
+    ttsManager.syncPreferences(cur.ttsSpeed, cur.neuralVoiceId, cur.neuralDeepPitchEnabled, cur.ttsEngineTierId)
+    ttsManager.speakTestShortDua(cur.ttsSpeed)
   }
 
   fun setPrayerLocationSettings(cityIndex: Int, useGps: Boolean, methodIndex: Int) {
     viewModelScope.launch {
       settingsDataStore.updatePrayerSettings(cityIndex, useGps, methodIndex)
+      com.example.service.PrayerAlarmScheduler.scheduleAll(appContext, settingsDataStore.settingsState.value)
+    }
+  }
+
+  fun setPrayerMethodIndex(methodIndex: Int) {
+    viewModelScope.launch {
+      settingsDataStore.updatePrayerMethodIndex(methodIndex)
+      com.example.service.PrayerAlarmScheduler.scheduleAll(appContext, settingsDataStore.settingsState.value)
     }
   }
 
   fun setDailyReminder(enabled: Boolean) {
-    val cur = settings.value
-    setReminderConfig(
-      enabled = enabled,
-      doNotDisturb = cur.doNotDisturbEnabled,
-      intervalMinutes = cur.reminderIntervalMinutes,
-      startHour = cur.reminderStartHour,
-      endHour = cur.reminderEndHour,
-      contentType = cur.reminderContentType,
-    )
+    viewModelScope.launch {
+      val updated = settingsDataStore.updateDailyReminder(enabled)
+      com.example.service.ReminderScheduler.scheduleReminders(appContext, updated)
+    }
   }
 
   fun setReminderConfig(
-    enabled: Boolean,
-    doNotDisturb: Boolean,
-    intervalMinutes: Int,
-    startHour: Int,
-    endHour: Int,
-    contentType: String,
+    enabled: Boolean? = null,
+    doNotDisturb: Boolean? = null,
+    intervalMinutes: Int? = null,
+    startHour: Int? = null,
+    endHour: Int? = null,
+    contentType: String? = null,
   ) {
     viewModelScope.launch {
-      settingsDataStore.updateReminderConfig(
+      val updated = settingsDataStore.updateReminderConfig(
         enabled = enabled,
         doNotDisturb = doNotDisturb,
         intervalMinutes = intervalMinutes,
@@ -277,27 +355,293 @@ class SettingsViewModel(
         endHour = endHour,
         contentType = contentType,
       )
-      val updated = settings.value.copy(
-        dailyReminderEnabled = enabled,
-        doNotDisturbEnabled = doNotDisturb,
-        reminderIntervalMinutes = intervalMinutes,
-        reminderStartHour = startHour,
-        reminderEndHour = endHour,
-        reminderContentType = contentType,
-      )
       com.example.service.ReminderScheduler.scheduleReminders(appContext, updated)
+      com.example.service.PrayerAlarmScheduler.scheduleAll(appContext, updated)
     }
+  }
+
+  fun setAdhkarPopupConfig(
+    enabled: Boolean? = null,
+    essentialOnly: Boolean? = null,
+    intervalMinutes: Int? = null,
+  ) {
+    viewModelScope.launch {
+      val updated = settingsDataStore.updateAdhkarPopupConfig(enabled, essentialOnly, intervalMinutes)
+      com.example.service.PrayerAlarmScheduler.scheduleAll(appContext, updated)
+    }
+  }
+
+  fun setPrayerAdhanConfig(
+    prePrayerAlertEnabled: Boolean? = null,
+    prePrayerOffsetMinutes: Int? = null,
+    adhanEnabled: Boolean? = null,
+    adhanSoundId: String? = null,
+    adhanCustomUri: String? = null,
+    adhanCustomTitle: String? = null,
+    adhanFallbackNotice: String? = null,
+  ) {
+    viewModelScope.launch {
+      val updated = settingsDataStore.updatePrayerAdhanConfig(
+        prePrayerAlertEnabled = prePrayerAlertEnabled,
+        prePrayerOffsetMinutes = prePrayerOffsetMinutes,
+        adhanEnabled = adhanEnabled,
+        adhanSoundId = adhanSoundId,
+        adhanCustomUri = adhanCustomUri,
+        adhanCustomTitle = adhanCustomTitle,
+        adhanFallbackNotice = adhanFallbackNotice,
+      )
+      com.example.service.PrayerAlarmScheduler.scheduleAll(appContext, updated)
+    }
+  }
+
+  fun clearAdhanFallbackNotice() {
+    viewModelScope.launch { settingsDataStore.clearAdhanFallbackNotice() }
+  }
+
+  fun previewAdhanSound() {
+    val s = settings.value
+    com.example.service.AdhanPlaybackService.previewAdhan(appContext, s.adhanSoundId, s.adhanCustomUri)
+  }
+
+  fun stopAdhanPreview() {
+    com.example.service.AdhanPlaybackService.stopAdhan(appContext)
   }
 
   fun sendTestReminder() {
     com.example.service.ReminderScheduler.showTestReminder(appContext, settings.value.reminderContentType)
   }
 
+  suspend fun clearNetworkCache() {
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      cacheAdminDao.clearCachedAyahs()
+      cacheAdminDao.clearCachedTafsirs()
+      cacheAdminDao.clearCachedHadiths()
+      cacheAdminDao.clearCachedSurahBenefits()
+    }
+  }
+
+  suspend fun exportBackupJson(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val root = org.json.JSONObject()
+    root.put("version", 1)
+    root.put("exportedAt", System.currentTimeMillis())
+
+    val s = settings.value
+    val settingsObj = org.json.JSONObject().apply {
+      put("themeMode", s.themeMode.name)
+      put("fontChoice", s.fontChoice.name)
+      put("fontSizeSp", s.fontSizeSp)
+      put("selectedReciterId", s.selectedReciterId)
+      put("selectedTafsirId", s.selectedTafsirId)
+      put("misbahaTotalCount", s.misbahaTotalCount)
+    }
+    root.put("settings", settingsObj)
+
+    val bookmarksArr = org.json.JSONArray()
+    userRecordsDao.getAllBookmarksOnce().forEach { bm ->
+      bookmarksArr.put(
+        org.json.JSONObject().apply {
+          put("itemType", bm.itemType)
+          put("itemKey", bm.itemKey)
+          put("folderName", bm.folderName)
+          put("titleAr", bm.titleAr)
+          put("snippetAr", bm.snippetAr)
+          put("referenceAr", bm.referenceAr)
+          put("createdAt", bm.createdAt)
+        },
+      )
+    }
+    root.put("bookmarks", bookmarksArr)
+
+    val notesArr = org.json.JSONArray()
+    userRecordsDao.getAllNotesOnce().forEach { n ->
+      notesArr.put(
+        org.json.JSONObject().apply {
+          put("itemType", n.itemType)
+          put("itemKey", n.itemKey)
+          put("titleAr", n.titleAr)
+          put("noteText", n.noteText)
+          put("updatedAt", n.updatedAt)
+        },
+      )
+    }
+    root.put("notes", notesArr)
+
+    val progressArr = org.json.JSONArray()
+    dailyProgressDao.getAllOnce().forEach { p ->
+      progressArr.put(
+        org.json.JSONObject().apply {
+          put("dateKey", p.dateKey)
+          put("fajrPrayed", p.fajrPrayed)
+          put("dhuhrPrayed", p.dhuhrPrayed)
+          put("asrPrayed", p.asrPrayed)
+          put("maghribPrayed", p.maghribPrayed)
+          put("ishaPrayed", p.ishaPrayed)
+          put("adhkarCompletedCount", p.adhkarCompletedCount)
+          put("duasReadCount", p.duasReadCount)
+          put("hadithsReadCount", p.hadithsReadCount)
+          put("updatedAt", p.updatedAt)
+        },
+      )
+    }
+    root.put("dailyProgress", progressArr)
+
+    val wirdArr = org.json.JSONArray()
+    userRecordsDao.getAllWirdOnce().forEach { w ->
+      wirdArr.put(
+        org.json.JSONObject().apply {
+          put("dateKey", w.dateKey)
+          put("ayahDone", w.ayahDone)
+          put("hadithDone", w.hadithDone)
+          put("duaDone", w.duaDone)
+          put("morningAdhkarDone", w.morningAdhkarDone)
+          put("eveningAdhkarDone", w.eveningAdhkarDone)
+          put("pageReadDone", w.pageReadDone)
+        },
+      )
+    }
+    root.put("dailyWird", wirdArr)
+    root.toString(2)
+  }
+
+  suspend fun importBackupJson(jsonStr: String): Result<Int> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    return@withContext try {
+      val root = org.json.JSONObject(jsonStr)
+      var restoredCount = 0
+
+      val bmArr = root.optJSONArray("bookmarks")
+      if (bmArr != null) {
+        val list = buildList {
+          for (i in 0 until bmArr.length()) {
+            val o = bmArr.optJSONObject(i) ?: continue
+            add(
+              BookmarkEntity(
+                itemType = o.optString("itemType"),
+                itemKey = o.optString("itemKey"),
+                folderName = o.optString("folderName", "عام"),
+                titleAr = o.optString("titleAr"),
+                snippetAr = o.optString("snippetAr"),
+                referenceAr = o.optString("referenceAr"),
+                createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+              ),
+            )
+          }
+        }
+        if (list.isNotEmpty()) {
+          userRecordsDao.insertBookmarks(list)
+          restoredCount += list.size
+        }
+      }
+
+      val notesArr = root.optJSONArray("notes")
+      if (notesArr != null) {
+        val list = buildList {
+          for (i in 0 until notesArr.length()) {
+            val o = notesArr.optJSONObject(i) ?: continue
+            add(
+              PersonalNoteEntity(
+                itemType = o.optString("itemType"),
+                itemKey = o.optString("itemKey"),
+                titleAr = o.optString("titleAr"),
+                noteText = o.optString("noteText"),
+                updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+              ),
+            )
+          }
+        }
+        if (list.isNotEmpty()) {
+          userRecordsDao.insertNotes(list)
+          restoredCount += list.size
+        }
+      }
+
+      val progArr = root.optJSONArray("dailyProgress")
+      if (progArr != null) {
+        val list = buildList {
+          for (i in 0 until progArr.length()) {
+            val o = progArr.optJSONObject(i) ?: continue
+            val key = o.optString("dateKey")
+            if (key.isNotBlank()) {
+              add(
+                com.example.data.local.DailyProgress(
+                  dateKey = key,
+                  fajrPrayed = o.optBoolean("fajrPrayed"),
+                  dhuhrPrayed = o.optBoolean("dhuhrPrayed"),
+                  asrPrayed = o.optBoolean("asrPrayed"),
+                  maghribPrayed = o.optBoolean("maghribPrayed"),
+                  ishaPrayed = o.optBoolean("ishaPrayed"),
+                  adhkarCompletedCount = o.optInt("adhkarCompletedCount"),
+                  duasReadCount = o.optInt("duasReadCount"),
+                  hadithsReadCount = o.optInt("hadithsReadCount"),
+                  updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                ),
+              )
+            }
+          }
+        }
+        if (list.isNotEmpty()) {
+          dailyProgressDao.upsertAll(list)
+          restoredCount += list.size
+        }
+      }
+
+      val wirdArr = root.optJSONArray("dailyWird")
+      if (wirdArr != null) {
+        val list = buildList {
+          for (i in 0 until wirdArr.length()) {
+            val o = wirdArr.optJSONObject(i) ?: continue
+            val key = o.optString("dateKey")
+            if (key.isNotBlank()) {
+              add(
+                DailyWirdEntity(
+                  dateKey = key,
+                  ayahDone = o.optBoolean("ayahDone"),
+                  hadithDone = o.optBoolean("hadithDone"),
+                  duaDone = o.optBoolean("duaDone"),
+                  morningAdhkarDone = o.optBoolean("morningAdhkarDone"),
+                  eveningAdhkarDone = o.optBoolean("eveningAdhkarDone"),
+                  pageReadDone = o.optBoolean("pageReadDone"),
+                ),
+              )
+            }
+          }
+        }
+        if (list.isNotEmpty()) {
+          userRecordsDao.insertDailyWirds(list)
+          restoredCount += list.size
+        }
+      }
+
+      val settingsObj = root.optJSONObject("settings")
+      if (settingsObj != null) {
+        settingsObj.optString("themeMode").takeIf { it.isNotBlank() }?.let { name ->
+          runCatching { AppThemeMode.valueOf(name) }.getOrNull()?.let { settingsDataStore.updateThemeMode(it) }
+        }
+        settingsObj.optString("fontChoice").takeIf { it.isNotBlank() }?.let { name ->
+          runCatching { ArabicFontChoice.valueOf(name) }.getOrNull()?.let { settingsDataStore.updateFontChoice(it) }
+        }
+        val fSize = settingsObj.optInt("fontSizeSp", 0)
+        if (fSize in 13..28) settingsDataStore.updateFontSize(fSize)
+        settingsObj.optString("selectedReciterId").takeIf { it.isNotBlank() }?.let {
+          settingsDataStore.updateReciter(it)
+        }
+        settingsObj.optString("selectedTafsirId").takeIf { it.isNotBlank() }?.let {
+          settingsDataStore.updateDefaultTafsir(it)
+        }
+      }
+
+      Result.success(restoredCount)
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
   fun resetAllPreferences() {
     viewModelScope.launch {
       settingsDataStore.resetPreferencesToDefaults()
-      ttsManager.syncPreferences(0.90f, "ar-SA-HamedNeural", true)
-      com.example.service.ReminderScheduler.scheduleReminders(appContext, UserSettings())
+      ttsManager.syncPreferences(0.80f, "kareem_calm", true, com.example.service.tts.TtsEngineTier.AUTO.id)
+      val defaults = UserSettings()
+      com.example.service.ReminderScheduler.scheduleReminders(appContext, defaults)
+      com.example.service.PrayerAlarmScheduler.scheduleAll(appContext, defaults)
     }
   }
 
@@ -306,17 +650,14 @@ class SettingsViewModel(
   }
 
   fun selectMisbahaPreset(presetIndex: Int) {
-    val current = settings.value
-    viewModelScope.launch { settingsDataStore.updateMisbahaOptions(presetIndex, current.misbahaTarget, resetSession = true) }
+    viewModelScope.launch { settingsDataStore.updateMisbahaPreset(presetIndex, resetSession = true) }
   }
 
   fun setMisbahaTarget(target: Int) {
-    val current = settings.value
-    viewModelScope.launch { settingsDataStore.updateMisbahaOptions(current.misbahaPresetIndex, target, resetSession = false) }
+    viewModelScope.launch { settingsDataStore.updateMisbahaTarget(target) }
   }
 
   fun resetMisbahaSession() {
-    val current = settings.value
-    viewModelScope.launch { settingsDataStore.updateMisbahaOptions(current.misbahaPresetIndex, current.misbahaTarget, resetSession = true) }
+    viewModelScope.launch { settingsDataStore.resetMisbahaSession() }
   }
 }

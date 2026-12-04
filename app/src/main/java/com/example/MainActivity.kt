@@ -1,10 +1,17 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -13,10 +20,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,6 +68,8 @@ import androidx.compose.material.icons.outlined.HistoryEdu
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VolunteerActivism
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -73,6 +82,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,6 +103,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -103,58 +114,84 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.local.UserSettings
+import com.example.data.seed.AdhkarSeedData
+import com.example.data.seed.DhikrItem
+import com.example.service.PrayerAlarmScheduler
 import com.example.service.QuranPlayerState
 import com.example.service.ReminderScheduler
 import com.example.service.TtsUiState
+import com.example.ui.components.AdhkarPopupDialog
 import com.example.ui.components.IslamicIconBadge
 import com.example.ui.components.IslamicIconKind
 import com.example.ui.navigation.BookmarksAndNotesRoute
 import com.example.ui.navigation.CompanionModulesRoute
+import com.example.ui.navigation.DailyAdhkarRoute
 import com.example.ui.navigation.DuasRoute
 import com.example.ui.navigation.HadithRoute
 import com.example.ui.navigation.HomeRoute
+import com.example.ui.navigation.IbadatDashboardRoute
 import com.example.ui.navigation.LegalGuideRoute
 import com.example.ui.navigation.MisbahaRoute
 import com.example.ui.navigation.PrayerQiblaRoute
 import com.example.ui.navigation.QuranIndexRoute
 import com.example.ui.navigation.QuranReaderRoute
 import com.example.ui.navigation.SeerahRoute
+import com.example.ui.navigation.SettingsAboutRoute
+import com.example.ui.navigation.SettingsAppearanceRoute
+import com.example.ui.navigation.SettingsAudioRoute
+import com.example.ui.navigation.SettingsBackupRoute
+import com.example.ui.navigation.SettingsNotificationsRoute
+import com.example.ui.navigation.SettingsReadingRoute
 import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.UnifiedSearchRoute
 import com.example.ui.screens.BookmarksAndNotesScreen
 import com.example.ui.screens.CompanionModulesScreen
+import com.example.ui.screens.DailyAdhkarScreen
 import com.example.ui.screens.DuasScreen
 import com.example.ui.screens.HadithScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.IbadatDashboardScreen
 import com.example.ui.screens.LegalAndGuideScreen
 import com.example.ui.screens.MisbahaScreen
 import com.example.ui.screens.PrayerQiblaScreen
 import com.example.ui.screens.QuranIndexScreen
 import com.example.ui.screens.QuranReaderScreen
 import com.example.ui.screens.SeerahScreen
-import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UnifiedSearchScreen
+import com.example.ui.screens.settings.SettingsAboutSubScreen
+import com.example.ui.screens.settings.SettingsAppearanceSubScreen
+import com.example.ui.screens.settings.SettingsAudioSubScreen
+import com.example.ui.screens.settings.SettingsBackupSubScreen
+import com.example.ui.screens.settings.SettingsMenuScreen
+import com.example.ui.screens.settings.SettingsNotificationsSubScreen
+import com.example.ui.screens.settings.SettingsReadingSubScreen
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.ProphetMuhammadTheme
 import com.example.viewmodel.AppViewModelFactory
 import com.example.viewmodel.DuasViewModel
 import com.example.viewmodel.HadithViewModel
 import com.example.viewmodel.HomeAndSearchViewModel
+import com.example.viewmodel.IbadatViewModel
 import com.example.viewmodel.QuranViewModel
 import com.example.viewmodel.SeerahViewModel
 import com.example.viewmodel.SettingsViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+  private val pendingNotificationDhikrFlow = MutableStateFlow<DhikrItem?>(null)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     val app = application as ProphetMuhammadApp
     val factory = AppViewModelFactory(app)
+    handleAdhkarIntent(intent, app.settingsDataStore.settingsState.value.adhkarEssentialOnly)
 
     setContent {
-      val settings by app.settingsDataStore.settingsFlow
-        .collectAsStateWithLifecycle(initialValue = UserSettings())
+      val settings by app.settingsDataStore.settingsState
+        .collectAsStateWithLifecycle()
+      val pendingNotificationDhikr by pendingNotificationDhikrFlow.collectAsStateWithLifecycle()
       val view = LocalView.current
       view.keepScreenOn = settings.keepScreenOn
 
@@ -171,14 +208,29 @@ class MainActivity : ComponentActivity() {
       }
 
       LaunchedEffect(
+        settings.selectedCityIndex,
+        settings.prayerMethodIndex,
+        settings.prePrayerAlertEnabled,
+        settings.prePrayerOffsetMinutes,
+        settings.adhanEnabled,
+        settings.adhkarPopupEnabled,
+        settings.adhkarPopupIntervalMinutes,
+        settings.doNotDisturbEnabled,
+      ) {
+        PrayerAlarmScheduler.scheduleAll(ctx, settings)
+      }
+
+      LaunchedEffect(
         settings.ttsSpeed,
         settings.neuralVoiceId,
         settings.neuralDeepPitchEnabled,
+        settings.ttsEngineTierId,
       ) {
         app.ttsManager.syncPreferences(
           speed = settings.ttsSpeed,
           voiceId = settings.neuralVoiceId,
           deepPitchEnabled = settings.neuralDeepPitchEnabled,
+          engineTierId = settings.ttsEngineTierId,
         )
       }
 
@@ -191,8 +243,31 @@ class MainActivity : ComponentActivity() {
         blueLightFilterIntensity = settings.blueLightIntensity,
         blueLightAutoSchedule = settings.blueLightAutoSchedule,
       ) {
-        ProphetMuhammadMainShell(app = app, factory = factory, settings = settings)
+        ProphetMuhammadMainShell(
+          app = app,
+          factory = factory,
+          settings = settings,
+          pendingNotificationDhikr = pendingNotificationDhikr,
+          onConsumedNotificationDhikr = { pendingNotificationDhikrFlow.value = null },
+        )
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    val app = application as ProphetMuhammadApp
+    handleAdhkarIntent(intent, app.settingsDataStore.settingsState.value.adhkarEssentialOnly)
+  }
+
+  private fun handleAdhkarIntent(intent: Intent?, essentialOnly: Boolean) {
+    if (intent?.getBooleanExtra(PrayerAlarmScheduler.EXTRA_SHOW_ADHKAR_POPUP, false) == true) {
+      val dhikrId = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_ADHKAR_ID)
+      val matched = dhikrId?.let { id -> AdhkarSeedData.allAdhkar.firstOrNull { it.id == id } }
+        ?: AdhkarSeedData.pickPopupDhikr(essentialOnly)
+      pendingNotificationDhikrFlow.value = matched
+      intent.removeExtra(PrayerAlarmScheduler.EXTRA_SHOW_ADHKAR_POPUP)
     }
   }
 }
@@ -210,6 +285,8 @@ private fun ProphetMuhammadMainShell(
   app: ProphetMuhammadApp,
   factory: AppViewModelFactory,
   settings: UserSettings,
+  pendingNotificationDhikr: DhikrItem?,
+  onConsumedNotificationDhikr: () -> Unit,
 ) {
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -222,14 +299,70 @@ private fun ProphetMuhammadMainShell(
   val hadithVm: HadithViewModel = viewModel(factory = factory)
   val seerahVm: SeerahViewModel = viewModel(factory = factory)
   val settingsVm: SettingsViewModel = viewModel(factory = factory)
+  val ibadatVm: IbadatViewModel = viewModel(factory = factory)
 
   val playerState by quranVm.playerState.collectAsStateWithLifecycle()
   val ttsState by app.ttsManager.state.collectAsStateWithLifecycle()
+
+  var activePopupDhikr by remember { mutableStateOf<DhikrItem?>(null) }
+
+  LaunchedEffect(pendingNotificationDhikr) {
+    if (pendingNotificationDhikr != null) {
+      activePopupDhikr = pendingNotificationDhikr
+      onConsumedNotificationDhikr()
+    }
+  }
+
+  LaunchedEffect(
+    settings.adhkarPopupEnabled,
+    settings.adhkarPopupIntervalMinutes,
+    settings.adhkarEssentialOnly,
+    settings.doNotDisturbEnabled,
+  ) {
+    if (settings.adhkarPopupEnabled && !settings.doNotDisturbEnabled) {
+      val waitMs = settings.adhkarPopupIntervalMinutes.coerceAtLeast(1) * 60_000L
+      while (true) {
+        delay(waitMs)
+        if (activePopupDhikr == null) {
+          activePopupDhikr = AdhkarSeedData.pickPopupDhikr(settings.adhkarEssentialOnly)
+        }
+      }
+    }
+  }
 
   var showSplash by remember { mutableStateOf(true) }
   LaunchedEffect(Unit) {
     delay(1100L)
     showSplash = false
+  }
+
+  val context = LocalContext.current
+  val missingPermissions = remember(settings.permissionsPromptShown) {
+    buildList {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+      ) {
+        add(Manifest.permission.POST_NOTIFICATIONS)
+      }
+      val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+      if (!hasLoc) {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+      }
+    }
+  }
+  var showPermissionsDialog by remember { mutableStateOf(false) }
+  LaunchedEffect(showSplash, settings.permissionsPromptShown, missingPermissions.size) {
+    if (!showSplash && !settings.permissionsPromptShown && missingPermissions.isNotEmpty()) {
+      showPermissionsDialog = true
+    }
+  }
+  val startupPermLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestMultiplePermissions(),
+  ) {
+    showPermissionsDialog = false
+    settingsVm.markPermissionsPromptShown()
   }
 
   val topNavItems = listOf(
@@ -247,7 +380,13 @@ private fun ProphetMuhammadMainShell(
     is QuranIndexRoute -> currentDest?.hasRoute<QuranIndexRoute>() == true || currentDest?.hasRoute<QuranReaderRoute>() == true
     is HadithRoute -> currentDest?.hasRoute<HadithRoute>() == true
     is SeerahRoute -> currentDest?.hasRoute<SeerahRoute>() == true
-    is SettingsRoute -> currentDest?.hasRoute<SettingsRoute>() == true
+    is SettingsRoute -> currentDest?.hasRoute<SettingsRoute>() == true ||
+      currentDest?.hasRoute<SettingsAppearanceRoute>() == true ||
+      currentDest?.hasRoute<SettingsAudioRoute>() == true ||
+      currentDest?.hasRoute<SettingsNotificationsRoute>() == true ||
+      currentDest?.hasRoute<SettingsReadingRoute>() == true ||
+      currentDest?.hasRoute<SettingsBackupRoute>() == true ||
+      currentDest?.hasRoute<SettingsAboutRoute>() == true
     else -> false
   }
 
@@ -311,6 +450,7 @@ private fun ProphetMuhammadMainShell(
                 onReplayTts = { app.ttsManager.replay() },
                 onStopTts = { app.ttsManager.stop() },
                 onCloseTts = { app.ttsManager.dismissMiniBar() },
+                onSwitchToSystemTts = { settingsVm.switchToSystemTtsEngine(replayLastIfErrored = true) },
               )
             }
 
@@ -374,9 +514,12 @@ private fun ProphetMuhammadMainShell(
               composable<HomeRoute> {
                 HomeScreen(
                   viewModel = homeSearchVm,
+                  ibadatViewModel = ibadatVm,
                   onOpenSearch = { navController.navigate(UnifiedSearchRoute) },
                   onOpenDua = { duaId -> navController.navigate(DuasRoute(selectedDuaId = duaId)) },
                   onOpenDuasList = { navigateTopLevel(DuasRoute()) },
+                  onOpenAdhkar = { navController.navigate(DailyAdhkarRoute) },
+                  onOpenIbadatDashboard = { navController.navigate(IbadatDashboardRoute) },
                   onOpenQuran = { navigateTopLevel(QuranIndexRoute) },
                   onOpenHadith = { navigateTopLevel(HadithRoute) },
                   onOpenSeerah = { navigateTopLevel(SeerahRoute()) },
@@ -454,6 +597,7 @@ private fun ProphetMuhammadMainShell(
               composable<PrayerQiblaRoute> {
                 PrayerQiblaScreen(
                   settingsViewModel = settingsVm,
+                  ibadatViewModel = ibadatVm,
                   onBack = { navController.popBackStack() },
                 )
               }
@@ -493,11 +637,77 @@ private fun ProphetMuhammadMainShell(
                 )
               }
 
+              composable<DailyAdhkarRoute> {
+                DailyAdhkarScreen(
+                  ibadatViewModel = ibadatVm,
+                  onPreviewPopup = { dhikr -> activePopupDhikr = dhikr },
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
+              composable<IbadatDashboardRoute> {
+                IbadatDashboardScreen(
+                  ibadatViewModel = ibadatVm,
+                  onOpenAdhkar = { navController.navigate(DailyAdhkarRoute) },
+                  onOpenPrayerTimes = { navController.navigate(PrayerQiblaRoute) },
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
               composable<SettingsRoute> {
-                SettingsScreen(
+                SettingsMenuScreen(
+                  viewModel = settingsVm,
+                  onOpenAppearance = { navController.navigate(SettingsAppearanceRoute) },
+                  onOpenAudio = { navController.navigate(SettingsAudioRoute) },
+                  onOpenNotifications = { navController.navigate(SettingsNotificationsRoute) },
+                  onOpenReading = { navController.navigate(SettingsReadingRoute) },
+                  onOpenBackup = { navController.navigate(SettingsBackupRoute) },
+                  onOpenAbout = { navController.navigate(SettingsAboutRoute) },
+                  onBack = { navigateTopLevel(HomeRoute) },
+                )
+              }
+
+              composable<SettingsAppearanceRoute> {
+                SettingsAppearanceSubScreen(
+                  viewModel = settingsVm,
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
+              composable<SettingsAudioRoute> {
+                SettingsAudioSubScreen(
+                  viewModel = settingsVm,
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
+              composable<SettingsNotificationsRoute> {
+                SettingsNotificationsSubScreen(
+                  viewModel = settingsVm,
+                  onPreviewAdhkarPopup = { dhikr -> activePopupDhikr = dhikr },
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
+              composable<SettingsReadingRoute> {
+                SettingsReadingSubScreen(
+                  viewModel = settingsVm,
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
+              composable<SettingsBackupRoute> {
+                SettingsBackupSubScreen(
+                  viewModel = settingsVm,
+                  onBack = { navController.popBackStack() },
+                )
+              }
+
+              composable<SettingsAboutRoute> {
+                SettingsAboutSubScreen(
                   viewModel = settingsVm,
                   onOpenLegalGuide = { tab -> navController.navigate(LegalGuideRoute(initialTab = tab)) },
-                  onBack = { navigateTopLevel(HomeRoute) },
+                  onBack = { navController.popBackStack() },
                 )
               }
             }
@@ -544,6 +754,60 @@ private fun ProphetMuhammadMainShell(
           )
         }
       }
+    }
+
+    activePopupDhikr?.let { dhikr ->
+      AdhkarPopupDialog(
+        dhikr = dhikr,
+        onMarkRead = {
+          ibadatVm.markDhikrRead(dhikr)
+          activePopupDhikr = null
+          Toast.makeText(context, "تقبل الله، تم تسجيل إنجاز الذكر", Toast.LENGTH_SHORT).show()
+        },
+        onIgnore = { activePopupDhikr = null },
+        onClose = { activePopupDhikr = null },
+        onListen = {
+          app.ttsManager.speakOrToggle(
+            id = "popup_${dhikr.id}",
+            text = dhikr.textAr,
+            title = dhikr.titleAr,
+          )
+        },
+      )
+    }
+
+    if (showPermissionsDialog && missingPermissions.isNotEmpty()) {
+      AlertDialog(
+        onDismissRequest = {
+          showPermissionsDialog = false
+          settingsVm.markPermissionsPromptShown()
+        },
+        title = { Text("تفعيل الأذونات الأساسية للتطبيق") },
+        text = {
+          Text(
+            text = "للحصول على أفضل تجربة:\n• الإشعارات: لعرض مشغل التلاوة بالخلفية والتذكيرات الإيمانية.\n• الموقع الجغرافي: لحساب مواقيت الصلاة واتجاه القبلة بدقة.\n(تنزيل السور داخل مجلد Prophet-Mohammed يعمل دون الحاجة لأذونات تخزين إضافية).",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = { startupPermLauncher.launch(missingPermissions.toTypedArray()) },
+            modifier = Modifier.testTag("startup_allow_permissions_btn"),
+          ) {
+            Text("السماح بالأذونات")
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = {
+              showPermissionsDialog = false
+              settingsVm.markPermissionsPromptShown()
+            },
+          ) {
+            Text("لاحقاً")
+          }
+        },
+      )
     }
   }
 }
@@ -673,6 +937,7 @@ private fun PersistentMiniPlayerBar(
   onReplayTts: () -> Unit,
   onStopTts: () -> Unit,
   onCloseTts: () -> Unit,
+  onSwitchToSystemTts: () -> Unit,
 ) {
   var expanded by remember { mutableStateOf(false) }
 
@@ -719,7 +984,7 @@ private fun PersistentMiniPlayerBar(
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "${playerState.reciterNameAr}${if (playerState.isBuffering) " • تحميل..." else ""}",
+                text = "${playerState.reciterNameAr}${if (playerState.isOfflinePlayback) " • دون إنترنت" else ""}${if (playerState.isBuffering) " • تحميل..." else ""}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                 maxLines = 1,
@@ -867,6 +1132,37 @@ private fun PersistentMiniPlayerBar(
             }
             IconButton(onClick = onCloseTts, modifier = Modifier.size(34.dp).testTag("mini_tts_close")) {
               Icon(Icons.Default.Close, contentDescription = "إغلاق المشغل", modifier = Modifier.size(18.dp))
+            }
+          }
+        }
+        val ttsAlert = ttsState.errorMessage ?: if (ttsState.piperFailed && !ttsState.isSpeaking) {
+          "تعذر تشغيل صوت Piper."
+        } else {
+          null
+        }
+        if (ttsAlert != null) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = ttsAlert,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.error,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            TextButton(
+              onClick = onSwitchToSystemTts,
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+              modifier = Modifier.testTag("mini_tts_switch_system"),
+            ) {
+              Text("التبديل إلى محرك النظام", style = MaterialTheme.typography.labelSmall)
             }
           }
         }

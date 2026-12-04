@@ -42,21 +42,32 @@ class HadithViewModel(
   private val hadithRepository: HadithRepository,
   private val userRecordsDao: UserRecordsDao,
   private val settingsDataStore: com.example.data.local.SettingsDataStore,
+  private val ibadatProgressRepository: com.example.data.repository.IbadatProgressRepository,
   val ttsManager: com.example.service.ArabicTtsManager,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(HadithUiState())
   val uiState: StateFlow<HadithUiState> = _uiState.asStateFlow()
+  private val trackedHadithKeys = mutableSetOf<String>()
 
   val ttsState: StateFlow<com.example.service.TtsUiState> = ttsManager.state
-  val settings: StateFlow<com.example.data.local.UserSettings> = settingsDataStore.settingsFlow
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.data.local.UserSettings())
+  val settings: StateFlow<com.example.data.local.UserSettings> = settingsDataStore.settingsState
 
   val bookmarkedKeys: StateFlow<Set<String>> = userRecordsDao.observeAllBookmarks()
     .map { list -> list.filter { it.itemType == BookmarkItemType.HADITH.name }.map { it.itemKey }.toSet() }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+  fun markHadithRead(hadith: HadithItem) {
+    val key = "${hadith.bookId}_${hadith.hadithNumber}"
+    if (trackedHadithKeys.add(key)) {
+      viewModelScope.launch {
+        ibadatProgressRepository.incrementHadithRead(1)
+      }
+    }
+  }
+
   fun speakHadith(hadith: HadithItem) {
+    markHadithRead(hadith)
     val key = "hadith_${hadith.bookId}_${hadith.hadithNumber}"
     ttsManager.speakOrToggle(
       id = key,

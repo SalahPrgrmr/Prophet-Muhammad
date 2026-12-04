@@ -32,6 +32,9 @@ interface QuranDao {
   @Query("SELECT * FROM downloaded_audio ORDER BY downloadedAt DESC")
   fun observeDownloadedAudio(): Flow<List<DownloadedAudioEntity>>
 
+  @Query("SELECT * FROM downloaded_audio WHERE surahNumber = :surahNumber ORDER BY downloadedAt DESC")
+  suspend fun getDownloadedForSurah(surahNumber: Int): List<DownloadedAudioEntity>
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertDownloadedAudio(entry: DownloadedAudioEntity)
 
@@ -95,6 +98,85 @@ interface UserRecordsDao {
   @Query("SELECT * FROM daily_wird WHERE dateKey = :dateKey LIMIT 1")
   fun observeDailyWird(dateKey: String): Flow<DailyWirdEntity?>
 
+  @Query("SELECT * FROM daily_wird")
+  suspend fun getAllWirdOnce(): List<DailyWirdEntity>
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertDailyWird(wird: DailyWirdEntity)
+
+  @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+  suspend fun getAllBookmarksOnce(): List<BookmarkEntity>
+
+  @Query("SELECT * FROM personal_notes ORDER BY updatedAt DESC")
+  suspend fun getAllNotesOnce(): List<PersonalNoteEntity>
+
+  @Query("SELECT * FROM memorization_progress")
+  suspend fun getAllMemorizationOnce(): List<MemorizationProgressEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertBookmarks(items: List<BookmarkEntity>)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertNotes(items: List<PersonalNoteEntity>)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertMemorizationList(items: List<MemorizationProgressEntity>)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertDailyWirds(items: List<DailyWirdEntity>)
 }
+
+@Dao
+interface DailyProgressDao {
+  @Query("SELECT * FROM daily_progress WHERE dateKey = :dateKey LIMIT 1")
+  fun observeByDate(dateKey: String): Flow<DailyProgress?>
+
+  @Query("SELECT * FROM daily_progress WHERE dateKey = :dateKey LIMIT 1")
+  suspend fun getByDateOnce(dateKey: String): DailyProgress?
+
+  @Query("SELECT * FROM daily_progress WHERE dateKey >= :startDateKey AND dateKey <= :endDateKey ORDER BY dateKey ASC")
+  fun observeRange(startDateKey: String, endDateKey: String): Flow<List<DailyProgress>>
+
+  @Query("SELECT * FROM daily_progress ORDER BY dateKey DESC")
+  fun observeAll(): Flow<List<DailyProgress>>
+
+  @Query("SELECT * FROM daily_progress ORDER BY dateKey DESC")
+  suspend fun getAllOnce(): List<DailyProgress>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(progress: DailyProgress)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertAll(items: List<DailyProgress>)
+}
+
+@Dao
+interface SurahBenefitDao {
+  @Query("SELECT * FROM cached_surah_benefits WHERE surahNumber = :surahNumber LIMIT 1")
+  fun observeBySurah(surahNumber: Int): Flow<CachedSurahBenefitEntity?>
+
+  @Query("SELECT * FROM cached_surah_benefits WHERE surahNumber = :surahNumber LIMIT 1")
+  suspend fun getBySurahOnce(surahNumber: Int): CachedSurahBenefitEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsert(entity: CachedSurahBenefitEntity)
+
+  @Query("DELETE FROM cached_surah_benefits")
+  suspend fun clearAll()
+}
+
+@Dao
+interface CacheAdminDao {
+  @Query("DELETE FROM cached_ayahs")
+  suspend fun clearCachedAyahs()
+
+  @Query("DELETE FROM cached_tafsirs")
+  suspend fun clearCachedTafsirs()
+
+  @Query("DELETE FROM cached_hadiths")
+  suspend fun clearCachedHadiths()
+
+  @Query("DELETE FROM cached_surah_benefits")
+  suspend fun clearCachedSurahBenefits()
+}
+

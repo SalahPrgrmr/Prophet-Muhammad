@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +95,8 @@ fun SeerahScreen(
       isLoadingAudio = ttsState.isLoadingAudio && ttsState.activeId == "seerah_${chapter.slug}",
       activeVoiceLabel = ttsState.activeVoiceLabel,
       ttsSpeed = ttsState.speed,
+      ttsError = ttsState.errorMessage ?: ttsState.warningMessage,
+      ttsPiperFailed = ttsState.piperFailed,
       showDiacriticsInExplanations = settings.showDiacriticsInExplanations,
       onBack = { viewModel.openChapter(null) },
       onToggleSpeak = {
@@ -104,6 +107,9 @@ fun SeerahScreen(
         )
       },
       onSpeedChange = { viewModel.ttsManager.setSpeed(it) },
+      onRetryPiper = { viewModel.ttsManager.retryPiperInitialization() },
+      onSwitchToSystemEngine = { viewModel.ttsManager.switchToSystemEngine(replayLastIfErrored = true) },
+      onClearTtsError = { viewModel.ttsManager.clearError() },
       onToggleBookmark = { viewModel.toggleBookmark(chapter) },
       onOpenDua = onOpenDua,
       modifier = modifier,
@@ -261,10 +267,15 @@ private fun SeerahChapterDetailView(
   isLoadingAudio: Boolean,
   activeVoiceLabel: String,
   ttsSpeed: Float,
+  ttsError: String?,
+  ttsPiperFailed: Boolean,
   showDiacriticsInExplanations: Boolean,
   onBack: () -> Unit,
   onToggleSpeak: () -> Unit,
   onSpeedChange: (Float) -> Unit,
+  onRetryPiper: () -> Unit,
+  onSwitchToSystemEngine: () -> Unit,
+  onClearTtsError: () -> Unit,
   onToggleBookmark: () -> Unit,
   onOpenDua: (String) -> Unit,
   modifier: Modifier = Modifier,
@@ -403,11 +414,37 @@ private fun SeerahChapterDetailView(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text("السرعة: ${String.format("%.1fx", ttsSpeed)}", style = MaterialTheme.typography.labelSmall)
           Slider(
-            value = ttsSpeed,
+            value = ttsSpeed.coerceIn(0.5f, 2.0f),
             onValueChange = onSpeedChange,
-            valueRange = 0.6f..1.6f,
+            valueRange = 0.5f..2.0f,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
           )
+        }
+        if (ttsError != null || ttsPiperFailed) {
+          Spacer(Modifier.height(6.dp))
+          Surface(
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = ttsError ?: "تعذر تشغيل صوت Piper على هذا الجهاز.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = {
+                  onClearTtsError()
+                  onRetryPiper()
+                }) { Text("إعادة المحاولة") }
+                TextButton(onClick = {
+                  onClearTtsError()
+                  onSwitchToSystemEngine()
+                }) { Text("التبديل إلى محرك النظام") }
+              }
+            }
+          }
         }
       }
     }

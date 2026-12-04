@@ -277,7 +277,12 @@ fun HadithScreen(
               }
 
               Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    viewModel.markHadithRead(hadith)
+                    Toast.makeText(context, "تم تسجيل قراءة الحديث", Toast.LENGTH_SHORT).show()
+                  },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp),
               ) {
@@ -426,6 +431,7 @@ fun HadithScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                       IconButton(onClick = {
+                        viewModel.markHadithRead(hadith)
                         val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cb.setPrimaryClip(ClipData.newPlainText("Hadith", hadith.textAr))
                         Toast.makeText(context, "تم نسخ الحديث", Toast.LENGTH_SHORT).show()
@@ -433,6 +439,7 @@ fun HadithScreen(
                         Icon(Icons.Default.ContentCopy, contentDescription = "نسخ الحديث", modifier = Modifier.size(20.dp))
                       }
                       IconButton(onClick = {
+                        viewModel.markHadithRead(hadith)
                         ShareCardGenerator.shareRichCard(
                           context = context,
                           title = "${hadith.bookTitleAr} (#${hadith.hadithNumber})",
@@ -444,12 +451,16 @@ fun HadithScreen(
                         Icon(Icons.Default.Share, contentDescription = "مشاركة الحديث", modifier = Modifier.size(20.dp))
                       }
                       IconButton(onClick = {
+                        viewModel.markHadithRead(hadith)
                         noteTargetHadith = hadith
                         noteTextInput = ""
                       }) {
                         Icon(Icons.Default.EditNote, contentDescription = "إضافة ملاحظة", modifier = Modifier.size(20.dp))
                       }
-                      IconButton(onClick = { viewModel.toggleBookmark(hadith) }) {
+                      IconButton(onClick = {
+                        viewModel.markHadithRead(hadith)
+                        viewModel.toggleBookmark(hadith)
+                      }) {
                         Icon(
                           if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                           contentDescription = "حفظ في المفضلة",

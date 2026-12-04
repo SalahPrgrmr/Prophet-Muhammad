@@ -122,13 +122,16 @@ fun DuasScreen(
       isLoadingAudio = ttsState.isLoadingAudio && ttsState.activeId == activeDua.id,
       activeVoiceLabel = ttsState.activeVoiceLabel,
       ttsSpeed = ttsState.speed,
-      ttsError = ttsState.errorMessage,
+      ttsError = ttsState.errorMessage ?: ttsState.warningMessage,
+      ttsPiperFailed = ttsState.piperFailed,
       showDiacriticsInExplanations = settings.showDiacriticsInExplanations,
       readingFontFamily = settings.fontChoice.fontFamily,
       onBack = { viewModel.selectDua(null) },
       onToggleSpeak = { viewModel.ttsManager.speakOrToggle(activeDua.id, activeDua.duaText, title = activeDua.titleAr) },
       onReplaySpeak = { viewModel.ttsManager.replay() },
       onSpeedChange = { viewModel.ttsManager.setSpeed(it) },
+      onRetryPiper = { viewModel.ttsManager.retryPiperInitialization() },
+      onSwitchToSystemEngine = { viewModel.ttsManager.switchToSystemEngine(replayLastIfErrored = true) },
       onOpenSystemTtsSettings = { viewModel.ttsManager.openSystemTtsSettings() },
       onClearTtsError = { viewModel.ttsManager.clearError() },
       onToggleBookmark = { folder -> viewModel.toggleBookmark(activeDua, folder) },
@@ -366,12 +369,15 @@ private fun DuaDetailView(
   activeVoiceLabel: String,
   ttsSpeed: Float,
   ttsError: String?,
+  ttsPiperFailed: Boolean,
   showDiacriticsInExplanations: Boolean,
   readingFontFamily: androidx.compose.ui.text.font.FontFamily,
   onBack: () -> Unit,
   onToggleSpeak: () -> Unit,
   onReplaySpeak: () -> Unit,
   onSpeedChange: (Float) -> Unit,
+  onRetryPiper: () -> Unit,
+  onSwitchToSystemEngine: () -> Unit,
   onOpenSystemTtsSettings: () -> Unit,
   onClearTtsError: () -> Unit,
   onToggleBookmark: (String) -> Unit,
@@ -526,29 +532,36 @@ private fun DuaDetailView(
             style = MaterialTheme.typography.labelSmall,
           )
           Slider(
-            value = ttsSpeed,
+            value = ttsSpeed.coerceIn(0.5f, 2.0f),
             onValueChange = onSpeedChange,
             valueRange = 0.5f..2.0f,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
           )
         }
-        if (ttsError != null) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
+        if (ttsError != null || ttsPiperFailed) {
+          Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-              text = ttsError,
+              text = ttsError ?: "تعذر تحميل نموذج Piper العربي.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = {
-              onClearTtsError()
-              onOpenSystemTtsSettings()
-            }) {
-              Text("إعدادات النطق")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              if (ttsPiperFailed) {
+                TextButton(onClick = {
+                  onClearTtsError()
+                  onRetryPiper()
+                }) { Text("إعادة المحاولة") }
+                TextButton(onClick = {
+                  onClearTtsError()
+                  onSwitchToSystemEngine()
+                }) { Text("التبديل إلى محرك النظام") }
+              }
+              TextButton(onClick = {
+                onClearTtsError()
+                onOpenSystemTtsSettings()
+              }) {
+                Text("إعدادات النطق")
+              }
             }
           }
         }

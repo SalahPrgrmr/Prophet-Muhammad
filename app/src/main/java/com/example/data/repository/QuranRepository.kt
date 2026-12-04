@@ -1,6 +1,14 @@
 package com.example.data.repository
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import com.example.data.local.CachedAyahEntity
 import com.example.data.local.CachedTafsirEntity
 import com.example.data.local.DownloadedAudioEntity
@@ -34,6 +42,15 @@ data class AyahTimingSegment(
   val endMs: Long,
 )
 
+data class OfflinePlaybackResolution(
+  val reciterId: String,
+  val isLocalPlayback: Boolean,
+  val isFullSurahLocal: Boolean,
+  val localFullSurahFile: File? = null,
+  val isOfflineFallback: Boolean = false,
+  val errorMessage: String? = null,
+)
+
 private data class Mp3QuranMoshafInfo(
   val reciterIdApi: Int,
   val moshafId: Int,
@@ -60,6 +77,13 @@ class QuranRepository(
   private val resolvedMoshafByReciter = ConcurrentHashMap<String, Mp3QuranMoshafInfo>()
   private val ayatTimingsCache = ConcurrentHashMap<String, List<AyahTimingSegment>>()
 
+  fun isDeviceOnline(): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+  }
+
   fun observeSurahAyahs(surahNumber: Int): Flow<List<AyahItem>> =
     quranDao.observeSurahAyahs(surahNumber).map { list ->
       if (list.isNotEmpty()) {
@@ -78,7 +102,6 @@ class QuranRepository(
       if (cached.isNotEmpty()) {
         return@withContext Result.success(cached.map { it.toDomain() })
       }
-      // Check bundled first if offline, but still try network for full 114 surahs
       return@withContext try {
         val uthmaniResp = api.getSurah(surahNumber, "quran-uthmani")
         val simpleResp = runCatching { api.getSurah(surahNumber, "quran-simple-clean") }.getOrNull()
@@ -128,7 +151,7 @@ class QuranRepository(
           if (!resp.isSuccessful) error("تعذر جلب التفسير (${resp.code})")
           resp.body?.string() ?: error("استجابة فارغة")
         }
-        val arr = org.json.JSONObject(jsonStr).optJSONArray("ayahs")
+        val arr = JSONObject(jsonStr).optJSONArray("ayahs")
           ?: error("تنسيق التفسير غير متوقع")
         buildList {
           for (i in 0 until arr.length()) {
@@ -186,7 +209,6 @@ class QuranRepository(
     val cleanQuery = stripArabicDiacritics(query.trim())
     if (cleanQuery.length < 2) return@withContext emptyList()
 
-    // Try remote search first, fall back to local Room + bundled search
     val remoteHits = runCatching {
       val resp = api.searchQuran(cleanQuery)
       resp.data?.matches?.take(40)?.map { m ->
@@ -216,20 +238,209 @@ class QuranRepository(
       }
   }
 
-  fun getLocalAyahAudioFile(reciterId: String, globalAyahNumber: Int): File {
-    val dir = File(context.filesDir, "quran_audio/$reciterId").apply { mkdirs() }
+  fun reciterFolderName(reciterId: String): String = when (reciterId) {
+    "ar.alafasy" -> "Mishary_Alafasy"
+    "fares_abbad" -> "Fares_Abbad"
+    "saad_ghamdi" -> "Saad_AlGhamdi"
+    "khalid_jaleel" -> "Khalid_AlJaleel"
+    "yasser_dosari" -> "Yasser_AlDosari"
+    "nasser_qatami" -> "Nasser_AlQatami"
+    "idrees_abkar" -> "Idrees_Abkar"
+    "muhammad_ayyoub" -> "Muhammad_Ayyoub"
+    "shatri" -> "AbuBakr_AlShatri"
+    "hani_rifai" -> "Hani_AlRifai"
+    "ali_jaber" -> "Ali_Jaber"
+    "basfar" -> "Abdullah_Basfar"
+    "khalid_ghamdi" -> "Khalid_AlGhamdi"
+    "ar.mahermuaiqly" -> "Maher_AlMuaiqly"
+    "ar.abdurrahmaansudais" -> "Abdurrahman_AsSudais"
+    "ar.saoodshuraym" -> "Saud_AlShuraim"
+    "ar.husary" -> "Mahmoud_AlHusary"
+    "ar.minshawi" -> "AlMinshawi_Murattal"
+    "minshawi_mujawwad" -> "AlMinshawi_Mujawwad"
+    "ar.abdulbasitmurattal" -> "AbdulBasit_Murattal"
+    "abdulbasit_mujawwad" -> "AbdulBasit_Mujawwad"
+    "ar.ahmedajamy" -> "Ahmed_AlAjamy"
+    "ar.hudhaify" -> "Ali_AlHudhaify"
+    "ar.muhammadjibreel" -> "Muhammad_Jibreel"
+    else -> reciterId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+  }
+
+  fun getAppAudioBaseDir(): File {
+    val root = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+    return File(root, "Prophet-Mohammed").apply { mkdirs() }
+  }
+
+  fun getSurahRelativePath(reciterId: String, qualityKbps: Int): String {
+    return "Prophet-Mohammed/${reciterFolderName(reciterId)}/${qualityKbps}kbps"
+  }
+
+  fun getLocalAyahAudioFile(
+    reciterId: String,
+    surahNumber: Int,
+    globalAyahNumber: Int,
+    qualityKbps: Int = 128,
+  ): File {
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val dir = File(
+      getAppAudioBaseDir(),
+      "${reciterFolderName(reciterId)}/${qualityKbps}kbps/surah_$s3",
+    ).apply { mkdirs() }
     return File(dir, "$globalAyahNumber.mp3")
   }
 
-  fun getLocalSurahAudioFile(reciterId: String, surahNumber: Int): File {
-    val dir = File(context.filesDir, "quran_audio/$reciterId").apply { mkdirs() }
+  fun getLocalSurahAudioFile(
+    reciterId: String,
+    surahNumber: Int,
+    qualityKbps: Int = 128,
+  ): File {
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val dir = File(
+      getAppAudioBaseDir(),
+      "${reciterFolderName(reciterId)}/${qualityKbps}kbps",
+    ).apply { mkdirs() }
+    return File(dir, "surah_$s3.mp3")
+  }
+
+  private fun getLegacyLocalAyahFile(reciterId: String, globalAyahNumber: Int): File {
+    val dir = File(context.filesDir, "quran_audio/$reciterId")
+    return File(dir, "$globalAyahNumber.mp3")
+  }
+
+  private fun getLegacyLocalSurahFile(reciterId: String, surahNumber: Int): File {
+    val dir = File(context.filesDir, "quran_audio/$reciterId")
     return File(dir, "surah_$surahNumber.mp3")
+  }
+
+  fun findLocalSurahFile(reciterId: String, surahNumber: Int, preferredKbps: Int = 128): File? {
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val reciterRoot = File(getAppAudioBaseDir(), reciterFolderName(reciterId))
+    val candidateQualities = listOf(preferredKbps, 320, 192, 128, 64, 40).distinct()
+    for (q in candidateQualities) {
+      val file = File(reciterRoot, "${q}kbps/surah_$s3.mp3")
+      if (file.exists() && file.length() > 1024L) return file
+    }
+    reciterRoot.listFiles()?.filter { it.isDirectory }?.forEach { qDir ->
+      val file = File(qDir, "surah_$s3.mp3")
+      if (file.exists() && file.length() > 1024L) return file
+    }
+    val legacy = getLegacyLocalSurahFile(reciterId, surahNumber)
+    if (legacy.exists() && legacy.length() > 1024L) return legacy
+    return null
+  }
+
+  fun findLocalAyahFile(
+    reciterId: String,
+    surahNumber: Int,
+    globalAyahNumber: Int,
+    preferredKbps: Int = 128,
+  ): File? {
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val reciterRoot = File(getAppAudioBaseDir(), reciterFolderName(reciterId))
+    val candidateQualities = listOf(preferredKbps, 320, 192, 128, 64, 40).distinct()
+    for (q in candidateQualities) {
+      val file = File(reciterRoot, "${q}kbps/surah_$s3/$globalAyahNumber.mp3")
+      if (file.exists() && file.length() > 512L) return file
+    }
+    reciterRoot.listFiles()?.filter { it.isDirectory }?.forEach { qDir ->
+      val file = File(qDir, "surah_$s3/$globalAyahNumber.mp3")
+      if (file.exists() && file.length() > 512L) return file
+    }
+    val legacy = getLegacyLocalAyahFile(reciterId, globalAyahNumber)
+    if (legacy.exists() && legacy.length() > 512L) return legacy
+    return null
+  }
+
+  private fun hasAnyLocalAyahAudio(reciterId: String, surahNumber: Int, firstAyahGlobal: Int?): Boolean {
+    if (findLocalSurahFile(reciterId, surahNumber) != null) return true
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val reciterRoot = File(getAppAudioBaseDir(), reciterFolderName(reciterId))
+    val hasInQualityDir = reciterRoot.listFiles()?.any { qDir ->
+      val surahDir = File(qDir, "surah_$s3")
+      surahDir.isDirectory && (surahDir.listFiles()?.any { it.length() > 512L } == true)
+    } == true
+    if (hasInQualityDir) return true
+    if (firstAyahGlobal != null) {
+      val legacy = getLegacyLocalAyahFile(reciterId, firstAyahGlobal)
+      if (legacy.exists() && legacy.length() > 512L) return true
+    }
+    return false
+  }
+
+  suspend fun resolvePlaybackForSurah(
+    requestedReciterId: String,
+    offlinePreferredReciterId: String,
+    surahNumber: Int,
+    ayahs: List<AyahItem>,
+    preferredKbps: Int = 128,
+  ): OfflinePlaybackResolution = withContext(Dispatchers.IO) {
+    val firstGlobal = ayahs.firstOrNull()?.globalNumber
+
+    val reqFullLocal = findLocalSurahFile(requestedReciterId, surahNumber, preferredKbps)
+    if (reqFullLocal != null) {
+      return@withContext OfflinePlaybackResolution(
+        reciterId = requestedReciterId,
+        isLocalPlayback = true,
+        isFullSurahLocal = true,
+        localFullSurahFile = reqFullLocal,
+      )
+    }
+    if (hasAnyLocalAyahAudio(requestedReciterId, surahNumber, firstGlobal)) {
+      return@withContext OfflinePlaybackResolution(
+        reciterId = requestedReciterId,
+        isLocalPlayback = true,
+        isFullSurahLocal = false,
+      )
+    }
+
+    if (isDeviceOnline()) {
+      return@withContext OfflinePlaybackResolution(
+        reciterId = requestedReciterId,
+        isLocalPlayback = false,
+        isFullSurahLocal = false,
+      )
+    }
+
+    // Device is OFFLINE: search preferred offline reciter first, then any downloaded reciter for this Surah
+    val downloadedRecords = quranDao.getDownloadedForSurah(surahNumber)
+    val candidateIds = buildList {
+      if (offlinePreferredReciterId.isNotBlank()) add(offlinePreferredReciterId)
+      downloadedRecords.forEach { add(it.reciterId) }
+    }.distinct()
+
+    for (candId in candidateIds) {
+      val fullFile = findLocalSurahFile(candId, surahNumber, preferredKbps)
+      if (fullFile != null) {
+        return@withContext OfflinePlaybackResolution(
+          reciterId = candId,
+          isLocalPlayback = true,
+          isFullSurahLocal = true,
+          localFullSurahFile = fullFile,
+          isOfflineFallback = candId != requestedReciterId,
+        )
+      }
+      if (hasAnyLocalAyahAudio(candId, surahNumber, firstGlobal)) {
+        return@withContext OfflinePlaybackResolution(
+          reciterId = candId,
+          isLocalPlayback = true,
+          isFullSurahLocal = false,
+          isOfflineFallback = candId != requestedReciterId,
+        )
+      }
+    }
+
+    OfflinePlaybackResolution(
+      reciterId = requestedReciterId,
+      isLocalPlayback = false,
+      isFullSurahLocal = false,
+      errorMessage = "أنت في وضع عدم الاتصال ولم يتم تنزيل هذه السورة بعد. نزّلها أولاً للاستماع دون إنترنت.",
+    )
   }
 
   fun getFullSurahAudioUrlOrPath(reciterId: String, surahNumber: Int): String? {
     val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId } ?: return null
-    val localFile = getLocalSurahAudioFile(reciterId, surahNumber)
-    if (localFile.exists() && localFile.length() > 1024L) {
+    val localFile = findLocalSurahFile(reciterId, surahNumber)
+    if (localFile != null) {
       return localFile.toURI().toString()
     }
     resolvedMoshafByReciter[reciterId]?.let { info ->
@@ -245,8 +456,8 @@ class QuranRepository(
 
   suspend fun resolveFullSurahAudioUrl(reciterId: String, surahNumber: Int): String? =
     withContext(Dispatchers.IO) {
-      val localFile = getLocalSurahAudioFile(reciterId, surahNumber)
-      if (localFile.exists() && localFile.length() > 1024L) {
+      val localFile = findLocalSurahFile(reciterId, surahNumber)
+      if (localFile != null) {
         return@withContext localFile.toURI().toString()
       }
       val moshaf = resolveMp3QuranMoshaf(reciterId, surahNumber)
@@ -320,13 +531,13 @@ class QuranRepository(
   }
 
   private fun computePhoneticWeight(uthmaniText: String): Double {
-    var score = 4.0 // natural end-of-ayah breath pause weight
+    var score = 4.0
     uthmaniText.forEach { ch ->
       when {
         ch in '\u0621'..'\u064A' -> score += 1.0
-        ch == '\u0653' || ch == '\u0670' || ch == '\u0622' -> score += 0.85 // madd / elongated alif
-        ch == '\u0651' -> score += 0.45 // shaddah
-        ch in '\u06D6'..'\u06DC' -> score += 2.0 // waqf pause sign
+        ch == '\u0653' || ch == '\u0670' || ch == '\u0622' -> score += 0.85
+        ch == '\u0651' -> score += 0.45
+        ch in '\u06D6'..'\u06DC' -> score += 2.0
       }
     }
     return score.coerceAtLeast(6.0)
@@ -372,7 +583,6 @@ class QuranRepository(
 
       if (rawSegments.isEmpty()) return@runCatching emptyList()
 
-      // Normalize ayah == 0 (Isti'adha/Basmalah segment before Ayah 1) into Ayah 1's start window
       val basmalahIntro = rawSegments.firstOrNull { it.ayahNumber == 0 }
       val positiveSegments = rawSegments.filter { it.ayahNumber >= 1 }.toMutableList()
       if (positiveSegments.size < (expectedAyahCount * 0.5).toInt().coerceAtLeast(1)) {
@@ -539,9 +749,10 @@ class QuranRepository(
     surahNumber: Int,
     ayahNumberInSurah: Int,
     globalAyahNumber: Int,
+    preferredKbps: Int = 128,
   ): String {
-    val localFile = getLocalAyahAudioFile(reciterId, globalAyahNumber)
-    if (localFile.exists() && localFile.length() > 512L) {
+    val localFile = findLocalAyahFile(reciterId, surahNumber, globalAyahNumber, preferredKbps)
+    if (localFile != null) {
       return localFile.toURI().toString()
     }
     val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId }
@@ -573,9 +784,111 @@ class QuranRepository(
     return getFullSurahAudioUrlOrPath(reciterId, surahNumber)
   }
 
+  private fun buildCandidateAyahUrls(
+    reciterId: String,
+    surahNumber: Int,
+    ayahNumberInSurah: Int,
+    globalAyahNumber: Int,
+    qualityKbps: Int,
+  ): List<String> {
+    val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId }
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val a3 = ayahNumberInSurah.toString().padStart(3, '0')
+    val netBitrate = when {
+      qualityKbps >= 192 -> 192
+      qualityKbps >= 128 -> 128
+      else -> 64
+    }
+    return buildList {
+      val netId = reciter?.islamicNetworkId
+      if (netId != null) {
+        add("https://cdn.islamic.network/quran/audio/$netBitrate/$netId/$globalAyahNumber.mp3")
+      }
+      val folder = reciter?.everyAyahFolder
+      if (folder != null) {
+        val altFolder = everyAyahQualityVariant(reciterId, qualityKbps)
+        if (altFolder != null && altFolder != folder) {
+          add("https://everyayah.com/data/$altFolder/$s3$a3.mp3")
+        }
+        add("https://everyayah.com/data/$folder/$s3$a3.mp3")
+      }
+      if (netId != null) {
+        add("https://cdn.islamic.network/quran/audio/${reciter.bitrate}/$netId/$globalAyahNumber.mp3")
+      }
+    }.distinct()
+  }
+
+  private fun everyAyahQualityVariant(reciterId: String, qualityKbps: Int): String? = when (reciterId) {
+    "ar.alafasy" -> if (qualityKbps <= 64) "Alafasy_64kbps" else "Alafasy_128kbps"
+    "ar.husary" -> if (qualityKbps <= 64) "Husary_64kbps" else "Husary_128kbps"
+    "ar.abdulbasitmurattal" -> if (qualityKbps >= 192) "Abdul_Basit_Murattal_192kbps" else "Abdul_Basit_Murattal_64kbps"
+    "ar.abdurrahmaansudais" -> if (qualityKbps <= 64) "Abdurrahmaan_As-Sudais_64kbps" else "Abdurrahmaan_As-Sudais_192kbps"
+    "ar.hudhaify" -> if (qualityKbps <= 64) "Hudhaify_64kbps" else "Hudhaify_128kbps"
+    else -> null
+  }
+
+  suspend fun estimateSurahDownloadSizeBytes(
+    surahNumber: Int,
+    reciterCount: Int,
+    qualityKbps: Int,
+  ): Long = withContext(Dispatchers.IO) {
+    val cachedAyahs = quranDao.getSurahAyahsOnce(surahNumber)
+    val ayahs = cachedAyahs.map { it.toDomain() }
+      .ifEmpty { QuranMetaSeedData.bundledAyahs[surahNumber].orEmpty() }
+    val estimatedSeconds = if (ayahs.isNotEmpty()) {
+      val wordCount = ayahs.sumOf { it.textSimple.split(' ').count { w -> w.isNotBlank() } }
+      (wordCount * 1.12) + (ayahs.size * 1.65)
+    } else {
+      val ayahCount = QuranMetaSeedData.surahs.getOrNull(surahNumber - 1)?.ayahCount ?: 10
+      ayahCount * 14.5
+    }
+    val bytesPerSecond = (qualityKbps.coerceIn(40, 320) * 1000.0) / 8.0
+    (estimatedSeconds * bytesPerSecond * reciterCount.coerceAtLeast(1)).roundToLong().coerceAtLeast(45_000L)
+  }
+
+  suspend fun downloadSurahForReciters(
+    surahNumber: Int,
+    reciterIds: List<String>,
+    qualityKbps: Int,
+    customTreeUri: String = "",
+    onProgress: (completedReciters: Int, totalReciters: Int, overallFraction: Float) -> Unit,
+  ): Result<Int> = withContext(Dispatchers.IO) {
+    if (reciterIds.isEmpty()) return@withContext Result.failure(IllegalArgumentException("لم يتم تحديد قراء"))
+    var successCount = 0
+    val total = reciterIds.size
+    var lastError: Throwable? = null
+
+    reciterIds.forEachIndexed { idx, rId ->
+      val res = downloadSurahAudio(
+        surahNumber = surahNumber,
+        reciterId = rId,
+        qualityKbps = qualityKbps,
+        customTreeUri = customTreeUri,
+        onProgress = { singleProgress ->
+          val overall = (idx.toFloat() + singleProgress) / total.toFloat()
+          onProgress(successCount, total, overall.coerceIn(0f, 1f))
+        },
+      )
+      if (res.isSuccess) {
+        successCount++
+      } else {
+        lastError = res.exceptionOrNull()
+      }
+      onProgress(successCount, total, (idx + 1).toFloat() / total.toFloat())
+    }
+
+    if (successCount > 0) {
+      Result.success(successCount)
+    } else {
+      Result.failure(lastError ?: IllegalStateException("تعذر التحميل"))
+    }
+  }
+
   suspend fun downloadSurahAudio(
     surahNumber: Int,
     reciterId: String,
+    qualityKbps: Int = 128,
+    customTreeUri: String = "",
     onProgress: (Float) -> Unit,
   ): Result<DownloadedAudioEntity> = withContext(Dispatchers.IO) {
     val ayahsResult = ensureSurahLoaded(surahNumber)
@@ -584,28 +897,47 @@ class QuranRepository(
       ?: return@withContext Result.failure(IllegalArgumentException("سورة غير صالحة"))
     val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId }
     val reciterName = reciter?.nameAr ?: reciterId
+    val normalizedQuality = if (qualityKbps in listOf(64, 128, 192, 320)) qualityKbps else 128
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val reciterSubPath = getSurahRelativePath(reciterId, normalizedQuality)
 
     var totalBytes = 0L
     try {
       if (reciter?.isFullSurahOnly == true) {
-        val outFile = getLocalSurahAudioFile(reciterId, surahNumber)
+        val outFile = getLocalSurahAudioFile(reciterId, surahNumber, normalizedQuality)
         val url = resolveFullSurahAudioUrl(reciterId, surahNumber) ?: error("لا يوجد رابط")
         if (!outFile.exists() || outFile.length() < 1024L) {
           onProgress(0.25f)
           if (!downloadFile(url, outFile)) error("فشل تحميل السورة")
         }
+        mirrorMp3ToPublicAndSaf(
+          sourceFile = outFile,
+          relativeSubdir = reciterSubPath,
+          displayFileName = "surah_$s3.mp3",
+          customTreeUri = customTreeUri,
+        )
         totalBytes = outFile.length()
         onProgress(1f)
       } else {
         ayahs.forEachIndexed { idx, ayah ->
-          val outFile = getLocalAyahAudioFile(reciterId, ayah.globalNumber)
+          val outFile = getLocalAyahAudioFile(reciterId, surahNumber, ayah.globalNumber, normalizedQuality)
           if (!outFile.exists() || outFile.length() < 512L) {
-            val primaryUrl = getAyahAudioUrlOrPath(reciterId, surahNumber, ayah.ayahNumberInSurah, ayah.globalNumber)
-            val fallbackUrl = getFallbackAyahAudioUrl(reciterId, surahNumber, ayah.ayahNumberInSurah, ayah.globalNumber)
-            val downloaded = downloadFile(primaryUrl, outFile) ||
-              (fallbackUrl != null && downloadFile(fallbackUrl, outFile))
+            val candidates = buildCandidateAyahUrls(
+              reciterId = reciterId,
+              surahNumber = surahNumber,
+              ayahNumberInSurah = ayah.ayahNumberInSurah,
+              globalAyahNumber = ayah.globalNumber,
+              qualityKbps = normalizedQuality,
+            )
+            val downloaded = candidates.any { url -> downloadFile(url, outFile) }
             if (!downloaded) error("فشل تحميل الآية ${ayah.ayahNumberInSurah}")
           }
+          mirrorMp3ToPublicAndSaf(
+            sourceFile = outFile,
+            relativeSubdir = "$reciterSubPath/surah_$s3",
+            displayFileName = "${ayah.globalNumber}.mp3",
+            customTreeUri = customTreeUri,
+          )
           totalBytes += outFile.length()
           onProgress((idx + 1).toFloat() / ayahs.size.toFloat())
         }
@@ -618,11 +950,141 @@ class QuranRepository(
         surahNameAr = surahMeta.nameAr,
         totalBytes = totalBytes,
         ayahCount = ayahs.size,
+        qualityKbps = normalizedQuality,
+        storagePath = reciterSubPath,
       )
       quranDao.insertDownloadedAudio(record)
       Result.success(record)
     } catch (e: Exception) {
       Result.failure(e)
+    }
+  }
+
+  private fun mirrorMp3ToPublicAndSaf(
+    sourceFile: File,
+    relativeSubdir: String,
+    displayFileName: String,
+    customTreeUri: String,
+  ) {
+    if (!sourceFile.exists() || sourceFile.length() <= 512L) return
+
+    // Mirror into shared Music/Prophet-Mohammed/<Reciter>/<Quality>kbps/ on Android 10+ (zero storage permission needed)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      runCatching {
+        val resolver = context.contentResolver
+        val relPath = "${Environment.DIRECTORY_MUSIC}/$relativeSubdir"
+        val existingSelection = "${MediaStore.Audio.Media.RELATIVE_PATH}=? AND ${MediaStore.Audio.Media.DISPLAY_NAME}=?"
+        val alreadyExists = resolver.query(
+          MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+          arrayOf(MediaStore.Audio.Media._ID),
+          existingSelection,
+          arrayOf("$relPath/", displayFileName),
+          null,
+        )?.use { c -> c.count > 0 } ?: false
+
+        if (!alreadyExists) {
+          val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, displayFileName)
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, relPath)
+            put(MediaStore.Audio.Media.IS_PENDING, 1)
+          }
+          val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+          if (uri != null) {
+            resolver.openOutputStream(uri)?.use { out ->
+              sourceFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+          }
+        }
+      }
+    }
+
+    // Also mirror to user-selected SAF directory if configured
+    if (customTreeUri.isNotBlank()) {
+      runCatching {
+        val treeUri = Uri.parse(customTreeUri)
+        writeFileToSafTree(treeUri, relativeSubdir.split('/'), displayFileName, sourceFile)
+      }
+    }
+  }
+
+  private fun writeFileToSafTree(
+    treeUri: Uri,
+    segments: List<String>,
+    fileName: String,
+    sourceFile: File,
+  ) {
+    val resolver = context.contentResolver
+    var parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+    for (segment in segments) {
+      val cleanSegment = segment.trim()
+      if (cleanSegment.isEmpty()) continue
+      val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+      val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+      var foundDocId: String? = null
+      resolver.query(
+        childrenUri,
+        arrayOf(
+          DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+          DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+          DocumentsContract.Document.COLUMN_MIME_TYPE,
+        ),
+        null,
+        null,
+        null,
+      )?.use { cursor ->
+        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        while (cursor.moveToNext()) {
+          val name = cursor.getString(nameIdx)
+          val mime = cursor.getString(mimeIdx)
+          if (name == cleanSegment && mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            foundDocId = cursor.getString(idIdx)
+            break
+          }
+        }
+      }
+      parentDocId = foundDocId ?: run {
+        val created = DocumentsContract.createDocument(
+          resolver,
+          parentUri,
+          DocumentsContract.Document.MIME_TYPE_DIR,
+          cleanSegment,
+        ) ?: return
+        DocumentsContract.getDocumentId(created)
+      }
+    }
+
+    val targetChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+    var existingFileDocId: String? = null
+    resolver.query(
+      targetChildrenUri,
+      arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+      ),
+      null,
+      null,
+      null,
+    )?.use { cursor ->
+      val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+      val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+      while (cursor.moveToNext()) {
+        if (cursor.getString(nameIdx) == fileName) {
+          existingFileDocId = cursor.getString(idIdx)
+          break
+        }
+      }
+    }
+    if (existingFileDocId != null) return
+
+    val targetDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+    val docUri = DocumentsContract.createDocument(resolver, targetDirUri, "audio/mpeg", fileName) ?: return
+    resolver.openOutputStream(docUri)?.use { out ->
+      sourceFile.inputStream().use { input -> input.copyTo(out) }
     }
   }
 
@@ -632,6 +1094,7 @@ class QuranRepository(
       NetworkModule.okHttpClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) return false
         val body = resp.body ?: return false
+        outFile.parentFile?.mkdirs()
         FileOutputStream(outFile).use { fos ->
           body.byteStream().copyTo(fos)
         }
@@ -641,11 +1104,25 @@ class QuranRepository(
   }
 
   suspend fun deleteDownloadedSurah(surahNumber: Int, reciterId: String) = withContext(Dispatchers.IO) {
+    val s3 = surahNumber.toString().padStart(3, '0')
+    val reciterRoot = File(getAppAudioBaseDir(), reciterFolderName(reciterId))
+    reciterRoot.listFiles()?.forEach { qDir ->
+      if (qDir.isDirectory) {
+        val surahMp3 = File(qDir, "surah_$s3.mp3")
+        if (surahMp3.exists()) surahMp3.delete()
+        val surahDir = File(qDir, "surah_$s3")
+        if (surahDir.exists()) surahDir.deleteRecursively()
+      }
+    }
+
     val ayahs = quranDao.getSurahAyahsOnce(surahNumber)
     ayahs.forEach { ayah ->
-      val file = getLocalAyahAudioFile(reciterId, ayah.globalNumber)
-      if (file.exists()) file.delete()
+      val legacyFile = getLegacyLocalAyahFile(reciterId, ayah.globalNumber)
+      if (legacyFile.exists()) legacyFile.delete()
     }
+    val legacySurah = getLegacyLocalSurahFile(reciterId, surahNumber)
+    if (legacySurah.exists()) legacySurah.delete()
+
     quranDao.deleteDownloadedAudio(surahNumber, reciterId)
   }
 

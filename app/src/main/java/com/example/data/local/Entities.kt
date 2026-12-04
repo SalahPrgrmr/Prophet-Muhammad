@@ -32,6 +32,8 @@ data class DownloadedAudioEntity(
   val surahNameAr: String,
   val totalBytes: Long,
   val ayahCount: Int,
+  val qualityKbps: Int = 128,
+  val storagePath: String = "",
   val downloadedAt: Long = System.currentTimeMillis(),
 )
 
@@ -88,3 +90,28 @@ data class DailyWirdEntity(
   val eveningAdhkarDone: Boolean = false,
   val pageReadDone: Boolean = false,
 )
+
+@Entity(tableName = "daily_progress")
+data class DailyProgress(
+  @PrimaryKey val dateKey: String, // YYYY-MM-DD
+  val fajrPrayed: Boolean = false,
+  val dhuhrPrayed: Boolean = false,
+  val asrPrayed: Boolean = false,
+  val maghribPrayed: Boolean = false,
+  val ishaPrayed: Boolean = false,
+  val adhkarCompletedCount: Int = 0,
+  val duasReadCount: Int = 0,
+  val hadithsReadCount: Int = 0,
+  val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "cached_surah_benefits")
+data class CachedSurahBenefitEntity(
+  @PrimaryKey val surahNumber: Int,
+  val revelationPlaceAr: String = "",
+  val revelationDetailsAr: String = "",
+  val surahIntroAr: String = "",
+  val asbabAlNuzulJson: String = "[]",
+  val fetchedAt: Long = System.currentTimeMillis(),
+)
+

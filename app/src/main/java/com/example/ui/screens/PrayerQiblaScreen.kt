@@ -25,7 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -68,10 +70,12 @@ import kotlin.math.abs
 fun PrayerQiblaScreen(
   settingsViewModel: SettingsViewModel,
   onBack: () -> Unit,
+  ibadatViewModel: com.example.viewmodel.IbadatViewModel? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+  val dashboardStats = ibadatViewModel?.dashboardStats?.collectAsStateWithLifecycle()?.value
   val extra = LocalIslamicColors.current
 
   val city = SeerahSeedData.presetCities.getOrElse(settings.selectedCityIndex) { SeerahSeedData.presetCities.first() }
@@ -138,6 +142,30 @@ fun PrayerQiblaScreen(
       Column {
         Text("مواقيت الصلاة والقبلة", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Text(IslamicCalendarAndPrayer.getTodayHijriString(), style = MaterialTheme.typography.bodySmall)
+      }
+    }
+
+    if (settings.adhanFallbackNotice.isNotBlank()) {
+      Surface(
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = settings.adhanFallbackNotice,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.weight(1f),
+          )
+          androidx.compose.material3.TextButton(onClick = { settingsViewModel.clearAdhanFallbackNotice() }) {
+            Text("حسناً")
+          }
+        }
       }
     }
 
@@ -211,7 +239,7 @@ fun PrayerQiblaScreen(
       }
     }
 
-    // Prayer Times Table
+    // Prayer Times Table + Quick Completion Checkmark
     Card(
       modifier = Modifier.fillMaxWidth(),
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -225,6 +253,15 @@ fun PrayerQiblaScreen(
         )
         schedule.prayers.forEach { entry ->
           val isNext = entry.key == schedule.nextPrayer.key
+          val obligatory = com.example.data.repository.ObligatoryPrayer.entries.firstOrNull { it.key == entry.key }
+          val isPrayed = when (obligatory) {
+            com.example.data.repository.ObligatoryPrayer.FAJR -> dashboardStats?.today?.fajrPrayed == true
+            com.example.data.repository.ObligatoryPrayer.DHUHR -> dashboardStats?.today?.dhuhrPrayed == true
+            com.example.data.repository.ObligatoryPrayer.ASR -> dashboardStats?.today?.asrPrayed == true
+            com.example.data.repository.ObligatoryPrayer.MAGHRIB -> dashboardStats?.today?.maghribPrayed == true
+            com.example.data.repository.ObligatoryPrayer.ISHA -> dashboardStats?.today?.ishaPrayed == true
+            null -> false
+          }
           Surface(
             color = if (isNext) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
             shape = RoundedCornerShape(10.dp),
@@ -233,12 +270,28 @@ fun PrayerQiblaScreen(
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
-                text = entry.nameAr,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (isNext) FontWeight.Bold else FontWeight.Normal,
-              )
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (obligatory != null && ibadatViewModel != null) {
+                  IconButton(
+                    onClick = { ibadatViewModel.togglePrayer(obligatory) },
+                    modifier = Modifier.size(30.dp),
+                  ) {
+                    Icon(
+                      imageVector = if (isPrayed) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                      contentDescription = "تسجيل صلاة ${entry.nameAr}",
+                      tint = if (isPrayed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                Text(
+                  text = entry.nameAr,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = if (isNext) FontWeight.Bold else FontWeight.Normal,
+                )
+              }
               Text(
                 text = entry.formattedTime,
                 style = MaterialTheme.typography.titleMedium,
@@ -320,7 +373,11 @@ fun PrayerQiblaScreen(
 @SuppressLint("MissingPermission")
 private fun readLastKnownLocation(context: Context): Pair<Double, Double>? {
   val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-  val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+  val providers = listOf(
+    LocationManager.GPS_PROVIDER,
+    LocationManager.NETWORK_PROVIDER,
+    LocationManager.PASSIVE_PROVIDER,
+  )
   for (p in providers) {
     val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull()
     if (loc != null) return loc.latitude to loc.longitude

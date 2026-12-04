@@ -19,7 +19,7 @@ import java.util.Calendar
 
 @Composable
 fun ProphetMuhammadTheme(
-  themeMode: AppThemeMode = AppThemeMode.LIGHT,
+  themeMode: AppThemeMode = AppThemeMode.WARM_GRAY,
   fontChoice: ArabicFontChoice = ArabicFontChoice.AMIRI,
   fontSizeSp: Int = 18,
   lineHeightMultiplier: Float = 1.65f,
@@ -53,10 +53,10 @@ fun ProphetMuhammadTheme(
     AppThemeMode.WARM_GRAY -> IslamicExtraColors(
       goldAccent = GrayGold,
       cardBorder = GrayOutline,
-      ayahHighlight = GrayAccent.copy(alpha = 0.16f),
+      ayahHighlight = GrayAccent.copy(alpha = 0.20f),
       warmSurface = GraySurfaceVariant,
-      skyGlow = Color(0xFF60A5FA),
-      isDark = false,
+      skyGlow = Color(0xFF56CCF2),
+      isDark = true,
     )
     AppThemeMode.DARK -> IslamicExtraColors(
       goldAccent = DarkGold,

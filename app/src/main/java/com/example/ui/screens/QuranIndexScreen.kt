@@ -44,6 +44,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.seed.QuranMetaSeedData
 import com.example.ui.theme.AmiriFontFamily
@@ -56,10 +65,13 @@ fun QuranIndexScreen(
   modifier: Modifier = Modifier,
 ) {
   val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val downloads by viewModel.downloadedAudio.collectAsStateWithLifecycle()
   val memProgress by viewModel.memorizationProgress.collectAsStateWithLifecycle()
   var selectedTab by remember { mutableIntStateOf(0) }
   var filterQuery by remember { mutableStateOf("") }
+  var showSurahPickerDialog by remember { mutableStateOf(false) }
+  var downloadSheetSurahNumber by remember { mutableStateOf<Int?>(null) }
   val context = LocalContext.current
 
   val tabs = listOf("السور (114)", "الأجزاء (30)", "الأحزاب (60)", "السجدات", "المواضيع", "التنزيلات")
@@ -317,24 +329,64 @@ fun QuranIndexScreen(
       5 -> {
         // Offline Audio Downloads Manager
         val totalSizeMb = downloads.sumOf { it.totalBytes } / (1024.0 * 1024.0)
+        val offlineReciterLabel = if (settings.offlinePreferredReciterId.isBlank()) {
+          "تلقائي (أي قارئ منزّل)"
+        } else {
+          QuranMetaSeedData.reciters.firstOrNull { it.id == settings.offlinePreferredReciterId }?.nameAr
+            ?: settings.offlinePreferredReciterId
+        }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           item {
             Surface(
               color = MaterialTheme.colorScheme.surfaceVariant,
-              shape = RoundedCornerShape(12.dp),
+              shape = RoundedCornerShape(14.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
-              Text(
-                text = "المساحة المستخدمة للتلاوات المحملة: ${String.format("%.2f", totalSizeMb)} ميجابايت",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(14.dp),
-              )
+              Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                  text = "إدارة التلاوات دون اتصال • مجلد Prophet-Mohammed",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "المساحة المستخدمة: ${String.format("%.2f", totalSizeMb)} ميجابايت • السور المحفوظة: ${downloads.size}",
+                  style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                  text = "القارئ المفضل دون إنترنت: $offlineReciterLabel • الجودة: ${settings.downloadQualityKbps} kbps",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val activeProgress = uiState.downloadProgress
+                if (activeProgress != null) {
+                  LinearProgressIndicator(
+                    progress = { activeProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                  )
+                }
+                uiState.downloadStatusMessage?.let { msg ->
+                  Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+                Button(
+                  onClick = { showSurahPickerDialog = true },
+                  modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("downloads_tab_new_download_btn"),
+                ) {
+                  Icon(Icons.Default.CloudDownload, contentDescription = null)
+                  Spacer(Modifier.width(6.dp))
+                  Text("تنزيل سورة الآن (تحديد القارئ والجودة)")
+                }
+              }
             }
           }
           if (downloads.isEmpty()) {
             item {
               Text(
-                text = "لا توجد سور محملة للاستماع دون اتصال بعد. افتح أي سورة واضغط على زر التحميل.",
+                text = "لا توجد سور محملة للاستماع دون اتصال بعد. اضغط على «تنزيل سورة الآن» أو زر التنزيل داخل المصحف.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
@@ -345,19 +397,29 @@ fun QuranIndexScreen(
               Card(
                 modifier = Modifier.fillMaxWidth().clickable { onOpenSurah(dl.surahNumber, 1) },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(12.dp),
               ) {
                 Row(
                   modifier = Modifier.fillMaxWidth().padding(14.dp),
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                  Column {
+                  Column(modifier = Modifier.weight(1f)) {
                     Text("سورة ${dl.surahNameAr}", style = MaterialTheme.typography.titleMedium)
                     Text(
-                      text = "${dl.reciterNameAr} • ${String.format("%.2f MB", dl.totalBytes / (1024.0 * 1024.0))}",
+                      text = "${dl.reciterNameAr} • ${dl.qualityKbps} kbps • ${String.format("%.2f MB", dl.totalBytes / (1024.0 * 1024.0))}",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (dl.storagePath.isNotBlank()) {
+                      Text(
+                        text = dl.storagePath,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
                   }
                   IconButton(onClick = { viewModel.deleteDownloadedSurah(dl.surahNumber, dl.reciterId) }) {
                     Icon(Icons.Default.Delete, contentDescription = "حذف التحميل", tint = MaterialTheme.colorScheme.error)
@@ -368,6 +430,75 @@ fun QuranIndexScreen(
           }
         }
       }
+    }
+
+    if (showSurahPickerDialog) {
+      var surahQuery by remember { mutableStateOf("") }
+      AlertDialog(
+        onDismissRequest = { showSurahPickerDialog = false },
+        title = { Text("اختر السورة للتنزيل") },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = surahQuery,
+              onValueChange = { surahQuery = it },
+              modifier = Modifier.fillMaxWidth(),
+              placeholder = { Text("ابحث باسم السورة أو رقمها...") },
+              singleLine = true,
+            )
+            val matches = QuranMetaSeedData.surahs.filter {
+              surahQuery.isBlank() || it.nameAr.contains(surahQuery.trim()) || it.number.toString() == surahQuery.trim()
+            }
+            LazyColumn(
+              modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              items(matches, key = { it.number }) { s ->
+                Surface(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                      showSurahPickerDialog = false
+                      downloadSheetSurahNumber = s.number
+                    },
+                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                  shape = RoundedCornerShape(10.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text("${s.number}. سورة ${s.nameAr}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${s.ayahCount} آية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                  }
+                }
+              }
+            }
+          }
+        },
+        confirmButton = {
+          TextButton(onClick = { showSurahPickerDialog = false }) { Text("إغلاق") }
+        },
+      )
+    }
+
+    downloadSheetSurahNumber?.let { targetSurah ->
+      val surahMeta = QuranMetaSeedData.surahs.getOrNull(targetSurah - 1)
+      SurahDownloadOptionsSheet(
+        surahNumber = targetSurah,
+        surahNameAr = surahMeta?.nameAr ?: "سورة $targetSurah",
+        currentReciterId = settings.selectedReciterId,
+        initialQualityKbps = settings.downloadQualityKbps,
+        estimateSizeBytes = { reciterCount, qualityKbps ->
+          viewModel.estimateDownloadSizeBytes(targetSurah, reciterCount, qualityKbps)
+        },
+        onDismiss = { downloadSheetSurahNumber = null },
+        onConfirmDownload = { reciterIds, qualityKbps ->
+          downloadSheetSurahNumber = null
+          viewModel.downloadSurahForReciters(targetSurah, reciterIds, qualityKbps)
+        },
+      )
     }
   }
 }

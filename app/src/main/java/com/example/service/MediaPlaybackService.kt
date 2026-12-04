@@ -120,8 +120,8 @@ class MediaPlaybackService : MediaSessionService() {
 
       ACTION_STOP_ALL -> {
         isTtsForegroundActive = false
-        app.quranAudioPlayer.dismissMiniPlayer()
-        app.ttsManager.dismissMiniBar()
+        app.quranAudioPlayer.dismissInternalFromService()
+        app.ttsManager.dismissInternalFromService()
         if (!isForegroundPosted) {
           promoteToForeground(MEDIA_NOTIFICATION_ID, buildQuranNotification("تطبيق محمد ﷺ", "جاري الإيقاف...", false))
         }

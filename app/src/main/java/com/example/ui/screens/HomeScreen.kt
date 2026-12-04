@@ -72,9 +72,12 @@ import com.example.viewmodel.HomeAndSearchViewModel
 @Composable
 fun HomeScreen(
   viewModel: HomeAndSearchViewModel,
+  ibadatViewModel: com.example.viewmodel.IbadatViewModel,
   onOpenSearch: () -> Unit,
   onOpenDua: (String) -> Unit,
   onOpenDuasList: () -> Unit,
+  onOpenAdhkar: () -> Unit,
+  onOpenIbadatDashboard: () -> Unit,
   onOpenQuran: () -> Unit,
   onOpenHadith: () -> Unit,
   onOpenSeerah: () -> Unit,
@@ -87,6 +90,7 @@ fun HomeScreen(
 ) {
   val dailyWird by viewModel.dailyWird.collectAsStateWithLifecycle()
   val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val ibadatStats by ibadatViewModel.dashboardStats.collectAsStateWithLifecycle()
   val extra = LocalIslamicColors.current
   val context = LocalContext.current
 
@@ -244,6 +248,8 @@ fun HomeScreen(
     // Quick Modules Shortcuts
     item {
       val shortcuts = listOf(
+        Triple("الأذكار اليومية", IslamicIconKind.MISBAHA, onOpenAdhkar),
+        Triple("تقرير العبادات", IslamicIconKind.MOSQUE, onOpenIbadatDashboard),
         Triple("أدعية المواقف", IslamicIconKind.MISBAHA, onOpenDuasList),
         Triple("القرآن الكريم", IslamicIconKind.MUSHAF, onOpenQuran),
         Triple("الحديث والرواة", IslamicIconKind.STAR, onOpenHadith),
@@ -275,12 +281,31 @@ fun HomeScreen(
       }
     }
 
-    // Companion Extras: Interactive Misbaha + Kids Corner + Hajj & Umrah Manasik + Legal Guide
+    // Daily Adhkar & Ibadat Progress Dashboard Row
     item {
       Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          HomeFeatureTile(
+            title = "الأذكار اليومية",
+            subtitle = "أُنجز اليوم: ${ibadatStats.today.adhkarCompletedCount} ذكراً",
+            icon = Icons.Default.AutoAwesome,
+            onClick = onOpenAdhkar,
+            modifier = Modifier.weight(1f).testTag("home_adhkar_tile"),
+          )
+          HomeFeatureTile(
+            title = "تقرير العبادات",
+            subtitle = "الصلوات: ${ibadatStats.todayPrayersCompleted}/5 • سلسلة ${ibadatStats.streakDays}ي",
+            icon = Icons.Default.Mosque,
+            onClick = onOpenIbadatDashboard,
+            modifier = Modifier.weight(1f).testTag("home_ibadat_tile"),
+          )
+        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),

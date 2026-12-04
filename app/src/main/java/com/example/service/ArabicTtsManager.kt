@@ -1,18 +1,15 @@
 package com.example.service
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import android.util.Log
+import com.example.service.tts.ArabicSpeechTextHelper
+import com.example.service.tts.GoogleTtsEngine
+import com.example.service.tts.ManagedArabicTtsEngine
+import com.example.service.tts.PiperTtsEngine
+import com.example.service.tts.PiperVoiceStyle
+import com.example.service.tts.SystemArabicTtsEngine
+import com.example.service.tts.TtsEngineSelector
+import com.example.service.tts.TtsEngineTier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,7 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 data class TtsUiState(
   val isReady: Boolean = true,
@@ -30,168 +26,196 @@ data class TtsUiState(
   val isSpeaking: Boolean = false,
   val activeId: String? = null,
   val activeTitle: String = "",
-  val activeVoiceLabel: String = NeuralVoiceOption.HAMED.shortLabelAr,
-  val usingNeuralVoice: Boolean = true,
+  val activeVoiceLabel: String = PiperVoiceStyle.KAREEM_CALM.shortLabelAr,
+  val selectedEngineTier: TtsEngineTier = TtsEngineTier.AUTO,
+  val activeEngineTier: TtsEngineTier = TtsEngineTier.PIPER,
+  val voiceStyle: PiperVoiceStyle = PiperVoiceStyle.KAREEM_CALM,
   val isMiniBarVisible: Boolean = false,
-  val speed: Float = 0.90f,
-  val voiceOption: NeuralVoiceOption = NeuralVoiceOption.HAMED,
-  val deepPitchEnabled: Boolean = true,
-  val arabicSupported: Boolean = true,
+  val speed: Float = 0.80f,
+  val piperFailed: Boolean = false,
+  val isEmergencyGoogle: Boolean = false,
+  val noArabicEngineFound: Boolean = false,
+  val warningMessage: String? = null,
   val errorMessage: String? = null,
+  val installedTtsPackages: List<String> = emptyList(),
 )
 
 /**
- * Arabic audio reader for Hadiths, Duas, and Seerah.
- * Primary engine: Free realistic deep husky male Arabic neural voice via EdgeTtsClient + ExoPlayer.
- * Fallback engine: On-device Android TextToSpeech selecting male Arabic voice with lowered deep pitch.
+ * Coordinates the 3-tier Arabic TTS engine architecture for Duas & Seerah:
+ * 1. PiperTtsEngine (Sherpa-ONNX offline Kareem ar_JO-kareem-medium voice)
+ * 2. SystemArabicTtsEngine (SherpaTTS / NekoTTS / non-Google Arabic system engines)
+ * 3. GoogleTtsEngine (emergency fallback only, with clear user warning)
  */
-@OptIn(UnstableApi::class)
 class ArabicTtsManager(private val context: Context) {
 
-  private val _state = MutableStateFlow(TtsUiState())
+  private val appContext = context.applicationContext
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+  private val piperEngine = PiperTtsEngine(appContext)
+  private val systemEngine = SystemArabicTtsEngine(appContext)
+  private val googleEngine = GoogleTtsEngine(appContext)
+  private val selector = TtsEngineSelector(
+    context = appContext,
+    piperEngine = piperEngine,
+    systemEngine = systemEngine,
+    googleEngine = googleEngine,
+  )
+
+  private val _state = MutableStateFlow(
+    TtsUiState(
+      installedTtsPackages = selector.installedEnginePackages(),
+    ),
+  )
   val state: StateFlow<TtsUiState> = _state.asStateFlow()
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-  private val edgeTtsClient = EdgeTtsClient(context.applicationContext)
-
-  private var exoPlayer: ExoPlayer? = null
-  private var fallbackTts: TextToSpeech? = null
-  private var fallbackReady: Boolean = false
-  private var fallbackSupported: Boolean = false
-
-  private var activeSynthesisJob: Job? = null
+  private var activeEngine: ManagedArabicTtsEngine? = null
+  private var activeSpeakJob: Job? = null
   private var lastText: String? = null
   private var lastId: String? = null
-  private var lastTitle: String = "قراءة صوتية"
+  private var lastTitle: String = "استماع صوتي"
 
   var onBeforeStartPlayback: (() -> Unit)? = null
 
   init {
-    initFallbackEngine()
-  }
-
-  private fun getOrCreatePlayer(): ExoPlayer {
-    exoPlayer?.let { return it }
-    val player = ExoPlayer.Builder(context.applicationContext)
-      .setAudioAttributes(
-        AudioAttributes.Builder()
-          .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
-          .setUsage(C.USAGE_MEDIA)
-          .build(),
-        true,
-      )
-      .setHandleAudioBecomingNoisy(true)
-      .build()
-
-    player.addListener(object : Player.Listener {
-      override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (isPlaying) {
-          _state.update { it.copy(isSpeaking = true, isLoadingAudio = false, errorMessage = null) }
-        }
+    val refreshHook = { refreshDiagnosticsState() }
+    systemEngine.addOnReadyListener(refreshHook)
+    googleEngine.addOnReadyListener(refreshHook)
+    scope.launch {
+      if (piperEngine.hasModelAssets()) {
+        piperEngine.ensureInitialized()
       }
-
-      override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_ENDED) {
-          MediaPlaybackService.stopTts(context)
-          _state.update { it.copy(isSpeaking = false, isLoadingAudio = false, activeId = null) }
-        }
-      }
-
-      override fun onPlayerError(error: PlaybackException) {
-        val text = lastText
-        val id = lastId
-        if (text != null && id != null) {
-          speakWithLocalFallback(id, text, _state.value.speed)
-        } else {
-          MediaPlaybackService.stopTts(context)
-          _state.update {
-            it.copy(
-              isSpeaking = false,
-              isLoadingAudio = false,
-              activeId = null,
-              errorMessage = "تعذر تشغيل القراءة الصوتية.",
-            )
-          }
-        }
-      }
-    })
-    exoPlayer = player
-    return player
-  }
-
-  private fun initFallbackEngine() {
-    fallbackTts = TextToSpeech(context.applicationContext) { status ->
-      if (status == TextToSpeech.SUCCESS) {
-        val engine = fallbackTts ?: return@TextToSpeech
-        val res = engine.setLanguage(Locale("ar"))
-        val supported = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
-        if (supported) {
-          // Prefer an installed male Arabic voice if available
-          runCatching {
-            val maleVoice = engine.voices
-              ?.firstOrNull { v ->
-                v.locale.language == "ar" && (
-                  v.name.contains("male", ignoreCase = true) ||
-                    v.name.contains("ard", ignoreCase = true) ||
-                    v.name.contains("arz", ignoreCase = true) ||
-                    v.name.contains("hamed", ignoreCase = true)
-                  )
-              }
-            if (maleVoice != null) {
-              engine.voice = maleVoice
-            }
-          }
-        }
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-          override fun onStart(utteranceId: String?) {
-            _state.update {
-              it.copy(
-                isSpeaking = true,
-                isLoadingAudio = false,
-                activeId = utteranceId,
-                usingNeuralVoice = false,
-                activeVoiceLabel = "النطق المحلي (نبرة رجولية عميقة)",
-                isMiniBarVisible = true,
-                errorMessage = null,
-              )
-            }
-          }
-
-          override fun onDone(utteranceId: String?) {
-            MediaPlaybackService.stopTts(context)
-            _state.update { it.copy(isSpeaking = false, isLoadingAudio = false, activeId = null) }
-          }
-
-          @Deprecated("Deprecated in Java")
-          override fun onError(utteranceId: String?) {
-            MediaPlaybackService.stopTts(context)
-            _state.update {
-              it.copy(
-                isSpeaking = false,
-                isLoadingAudio = false,
-                activeId = null,
-                errorMessage = "تعذر تشغيل النطق الصوتي. تحقق من اتصال الإنترنت أو إعدادات الصوت.",
-              )
-            }
-          }
-        })
-        fallbackReady = true
-        fallbackSupported = supported
-      }
+      refreshDiagnosticsState()
     }
   }
 
-  fun syncPreferences(speed: Float, voiceId: String, deepPitchEnabled: Boolean) {
-    val clampedSpeed = speed.coerceIn(0.6f, 1.6f)
-    val voice = NeuralVoiceOption.fromId(voiceId)
+  private fun refreshDiagnosticsState() {
+    val preferred = _state.value.selectedEngineTier
+    val outcome = selector.selectEngine(preferred)
+    val label = when {
+      outcome.engine != null -> outcome.engine.engineNameAr
+      else -> _state.value.voiceStyle.shortLabelAr
+    }
+    _state.update { cur ->
+      cur.copy(
+        isReady = outcome.engine?.isReady() == true || outcome.shouldAttemptPiperInitFirst,
+        activeEngineTier = outcome.effectiveTier,
+        activeVoiceLabel = label,
+        piperFailed = piperEngine.lastErrorMessage != null,
+        isEmergencyGoogle = outcome.isEmergencyGoogle,
+        noArabicEngineFound = outcome.noArabicEngineFound,
+        warningMessage = outcome.warningMessageAr,
+        installedTtsPackages = selector.installedEnginePackages(),
+      )
+    }
+  }
+
+  fun syncPreferences(
+    speed: Float,
+    voiceId: String,
+    deepPitchEnabled: Boolean,
+    engineTierId: String = _state.value.selectedEngineTier.id,
+  ) {
+    val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+    val style = when {
+      voiceId == PiperVoiceStyle.KAREEM_MEASURED.id || !deepPitchEnabled -> PiperVoiceStyle.fromId(voiceId)
+      else -> PiperVoiceStyle.fromId(voiceId)
+    }
+    val tier = TtsEngineTier.fromId(engineTierId)
+    piperEngine.setVoiceStyle(style)
+
+    val outcome = selector.selectEngine(tier)
     _state.update {
       it.copy(
         speed = clampedSpeed,
-        voiceOption = voice,
-        deepPitchEnabled = deepPitchEnabled,
-        activeVoiceLabel = if (it.usingNeuralVoice) voice.shortLabelAr else it.activeVoiceLabel,
+        voiceStyle = style,
+        selectedEngineTier = tier,
+        activeEngineTier = outcome.effectiveTier,
+        activeVoiceLabel = outcome.engine?.engineNameAr ?: style.shortLabelAr,
+        piperFailed = piperEngine.lastErrorMessage != null,
+        isEmergencyGoogle = outcome.isEmergencyGoogle,
+        warningMessage = outcome.warningMessageAr,
+        installedTtsPackages = selector.installedEnginePackages(),
       )
     }
+  }
+
+  fun setEngineTier(tier: TtsEngineTier) {
+    val outcome = selector.selectEngine(tier)
+    _state.update {
+      it.copy(
+        selectedEngineTier = tier,
+        activeEngineTier = outcome.effectiveTier,
+        activeVoiceLabel = outcome.engine?.engineNameAr ?: it.voiceStyle.shortLabelAr,
+        warningMessage = outcome.warningMessageAr,
+        errorMessage = null,
+        piperFailed = piperEngine.lastErrorMessage != null,
+        isEmergencyGoogle = outcome.isEmergencyGoogle,
+        noArabicEngineFound = outcome.noArabicEngineFound,
+      )
+    }
+  }
+
+  fun retryPiperInitialization() {
+    _state.update {
+      it.copy(
+        errorMessage = null,
+        warningMessage = "جاري إعادة محاولة تحميل نموذج Piper العربي...",
+        piperFailed = false,
+      )
+    }
+    piperEngine.retryInitialization { success, err ->
+      if (success) {
+        _state.update {
+          it.copy(
+            piperFailed = false,
+            errorMessage = null,
+            warningMessage = null,
+            selectedEngineTier = if (it.selectedEngineTier == TtsEngineTier.SYSTEM) TtsEngineTier.PIPER else it.selectedEngineTier,
+          )
+        }
+        refreshDiagnosticsState()
+      } else {
+        _state.update {
+          it.copy(
+            piperFailed = true,
+            warningMessage = null,
+            errorMessage = err ?: "تعذر تحميل نموذج Piper العربي (كريم). يمكنك التبديل إلى محرك النظام.",
+          )
+        }
+      }
+    }
+  }
+
+  fun switchToSystemEngine(replayLastIfErrored: Boolean = false) {
+    val hadError = _state.value.errorMessage != null || _state.value.piperFailed
+    systemEngine.refreshAndInit()
+    val targetTier = when {
+      systemEngine.isReady() -> TtsEngineTier.SYSTEM
+      googleEngine.isReady() -> TtsEngineTier.GOOGLE
+      else -> TtsEngineTier.SYSTEM
+    }
+    setEngineTier(targetTier)
+    refreshDiagnosticsState()
+    if (!systemEngine.isReady() && !googleEngine.isReady()) {
+      openSystemTtsSettings()
+      return
+    }
+    val textToReplay = lastText
+    val idToReplay = lastId
+    if (replayLastIfErrored && hadError && textToReplay != null && idToReplay != null) {
+      speakOrToggle(idToReplay, textToReplay, _state.value.speed, lastTitle)
+    }
+  }
+
+  fun speakTestShortDua(speed: Float = _state.value.speed) {
+    val shortDiacritizedDua =
+      "اللَّهُمَّ أَعِنِّي عَلَى ذِكْرِكَ، وَشُكْرِكَ، وَحُسْنِ عِبَادَتِكَ، وَاجْعَلْنِي مِنَ الصَّالِحِينَ."
+    speakOrToggle(
+      id = "tts_settings_short_test",
+      text = shortDiacritizedDua,
+      speed = speed,
+      title = "اختبار الصوت العربي (دعاء قصير مشكول)",
+    )
   }
 
   fun speakOrToggle(
@@ -213,11 +237,8 @@ class ArabicTtsManager(private val context: Context) {
     lastId = id
     lastTitle = title
 
-    val clampedSpeed = speed.coerceIn(0.6f, 1.6f)
-    val voice = current.voiceOption
-    val deepPitch = current.deepPitchEnabled
-
-    MediaPlaybackService.startForTts(context, title)
+    val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+    val preparedSpeech = ArabicSpeechTextHelper.prepareForArabicTts(text)
 
     _state.update {
       it.copy(
@@ -227,80 +248,148 @@ class ArabicTtsManager(private val context: Context) {
         activeTitle = title,
         isMiniBarVisible = true,
         speed = clampedSpeed,
-        usingNeuralVoice = true,
-        activeVoiceLabel = voice.shortLabelAr,
         errorMessage = null,
       )
     }
 
-    activeSynthesisJob = scope.launch {
-      val result = edgeTtsClient.synthesizeToCache(
-        text = text,
-        voiceOption = voice,
-        deepPitchEnabled = deepPitch,
-        speed = clampedSpeed,
-      )
+    activeSpeakJob = scope.launch {
+      var outcome = selector.selectEngine(_state.value.selectedEngineTier)
+
+      if (outcome.shouldAttemptPiperInitFirst) {
+        piperEngine.ensureInitialized()
+        outcome = selector.selectEngine(_state.value.selectedEngineTier)
+      }
 
       if (_state.value.activeId != id) return@launch
 
-      result.fold(
-        onSuccess = { mp3File ->
-          val player = getOrCreatePlayer()
-          player.setMediaItem(MediaItem.fromUri(Uri.fromFile(mp3File)))
-          player.prepare()
-          player.play()
-          _state.update {
-            it.copy(
-              isLoadingAudio = false,
-              isSpeaking = true,
-              usingNeuralVoice = true,
-              activeVoiceLabel = voice.shortLabelAr,
-              errorMessage = null,
-            )
-          }
-        },
-        onFailure = {
-          // Graceful fallback to local TTS with deep male pitch
-          speakWithLocalFallback(id, text, clampedSpeed)
-        },
-      )
-    }
-  }
+      val engine = outcome.engine
+      if (engine == null) {
+        MediaPlaybackService.stopTts(appContext)
+        _state.update {
+          it.copy(
+            isLoadingAudio = false,
+            isSpeaking = false,
+            activeId = null,
+            piperFailed = piperEngine.lastErrorMessage != null,
+            isEmergencyGoogle = false,
+            noArabicEngineFound = outcome.noArabicEngineFound,
+            warningMessage = outcome.warningMessageAr,
+            errorMessage = outcome.errorMessageAr ?: "لم يتم العثور على محرك نطق عربي متاح.",
+          )
+        }
+        if (outcome.noArabicEngineFound) {
+          openSystemTtsSettings()
+        }
+        return@launch
+      }
 
-  private fun speakWithLocalFallback(id: String, text: String, speed: Float) {
-    val engine = fallbackTts
-    if (engine != null && fallbackReady && fallbackSupported) {
-      engine.setSpeechRate(speed.coerceIn(0.6f, 1.6f))
-      // Deep male pitch on fallback TTS so it avoids high-pitched robotic tone
-      engine.setPitch(if (_state.value.deepPitchEnabled) 0.78f else 0.90f)
-      val cleanSpeech = text.replace("ﷺ", "صلى الله عليه وسلم")
-      engine.speak(cleanSpeech, TextToSpeech.QUEUE_FLUSH, null, id)
+      activeEngine = engine
+      MediaPlaybackService.startForTts(appContext, title)
+
       _state.update {
         it.copy(
-          isLoadingAudio = false,
-          isSpeaking = true,
-          activeId = id,
-          usingNeuralVoice = false,
-          activeVoiceLabel = "النطق المحلي (نبرة عميقة)",
-          isMiniBarVisible = true,
+          activeEngineTier = outcome.effectiveTier,
+          activeVoiceLabel = engine.engineNameAr,
+          piperFailed = piperEngine.lastErrorMessage != null,
+          isEmergencyGoogle = outcome.isEmergencyGoogle,
+          noArabicEngineFound = false,
+          warningMessage = outcome.warningMessageAr,
           errorMessage = null,
         )
       }
-    } else {
-      MediaPlaybackService.stopTts(context)
-      _state.update {
-        it.copy(
-          isLoadingAudio = false,
-          isSpeaking = false,
-          activeId = null,
-          errorMessage = "يرجى الاتصال بالإنترنت لتشغيل القارئ الرجولي الطبيعي أو تفعيل اللغة العربية في الجهاز.",
-        )
-      }
+
+      engine.setCallbacks(
+        onStart = {
+          if (_state.value.activeId == id) {
+            _state.update {
+              it.copy(
+                isLoadingAudio = false,
+                isSpeaking = true,
+                activeVoiceLabel = engine.engineNameAr,
+                isMiniBarVisible = true,
+                errorMessage = null,
+              )
+            }
+          }
+        },
+        onDone = {
+          if (_state.value.activeId == id) {
+            MediaPlaybackService.stopTts(appContext)
+            _state.update {
+              it.copy(
+                isSpeaking = false,
+                isLoadingAudio = false,
+                activeId = null,
+              )
+            }
+          }
+        },
+        onError = { msg ->
+          if (_state.value.activeId == id) {
+            Log.e(TAG, "TTS playback error on ${engine.tier}: $msg")
+            val isPiperFailure = engine.tier == TtsEngineTier.PIPER
+
+            // If Piper runtime synthesis or AudioTrack fails while on AUTO and a non-Google
+            // system Arabic engine (SherpaTTS / NekoTTS) is ready, fall back seamlessly.
+            if (isPiperFailure && _state.value.selectedEngineTier == TtsEngineTier.AUTO && systemEngine.isReady()) {
+              val fallback = systemEngine
+              activeEngine = fallback
+              fallback.setCallbacks(
+                onStart = {
+                  _state.update {
+                    it.copy(
+                      isLoadingAudio = false,
+                      isSpeaking = true,
+                      piperFailed = true,
+                      activeEngineTier = fallback.tier,
+                      activeVoiceLabel = fallback.engineNameAr,
+                      isEmergencyGoogle = false,
+                      warningMessage = "تعذر تشغيل صوت Piper؛ تم التحويل إلى ${fallback.engineNameAr}.",
+                    )
+                  }
+                },
+                onDone = {
+                  MediaPlaybackService.stopTts(appContext)
+                  _state.update { it.copy(isSpeaking = false, isLoadingAudio = false, activeId = null) }
+                },
+                onError = { err2 ->
+                  Log.e(TAG, "Fallback system TTS error: $err2")
+                  MediaPlaybackService.stopTts(appContext)
+                  _state.update {
+                    it.copy(
+                      isSpeaking = false,
+                      isLoadingAudio = false,
+                      activeId = null,
+                      piperFailed = true,
+                      errorMessage = err2,
+                    )
+                  }
+                },
+              )
+              fallback.speak(preparedSpeech, clampedSpeed)
+              return@setCallbacks
+            }
+
+            MediaPlaybackService.stopTts(appContext)
+            _state.update {
+              it.copy(
+                isSpeaking = false,
+                isLoadingAudio = false,
+                activeId = null,
+                piperFailed = it.piperFailed || isPiperFailure,
+                errorMessage = msg,
+              )
+            }
+          }
+        },
+      )
+
+      engine.speak(preparedSpeech, clampedSpeed)
     }
   }
 
   fun setSpeed(speed: Float) {
-    val clamped = speed.coerceIn(0.6f, 1.6f)
+    val clamped = speed.coerceIn(0.5f, 2.0f)
     _state.update { it.copy(speed = clamped) }
     val currentId = _state.value.activeId
     val text = lastText
@@ -318,15 +407,17 @@ class ArabicTtsManager(private val context: Context) {
   }
 
   private fun stopCurrentPlaybackOnly() {
-    activeSynthesisJob?.cancel()
-    activeSynthesisJob = null
-    runCatching { exoPlayer?.stop() }
-    runCatching { fallbackTts?.stop() }
+    activeSpeakJob?.cancel()
+    activeSpeakJob = null
+    runCatching { piperEngine.stop() }
+    runCatching { systemEngine.stop() }
+    runCatching { googleEngine.stop() }
+    activeEngine = null
   }
 
   fun stop() {
     stopCurrentPlaybackOnly()
-    MediaPlaybackService.stopTts(context)
+    MediaPlaybackService.stopTts(appContext)
     _state.update { it.copy(isSpeaking = false, isLoadingAudio = false, activeId = null) }
   }
 
@@ -340,25 +431,35 @@ class ArabicTtsManager(private val context: Context) {
     _state.update { it.copy(isSpeaking = false, isLoadingAudio = false, activeId = null) }
   }
 
-  fun openSystemTtsSettings() {
-    val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  internal fun dismissInternalFromService() {
+    stopCurrentPlaybackOnly()
+    _state.update {
+      it.copy(
+        isSpeaking = false,
+        isLoadingAudio = false,
+        activeId = null,
+        isMiniBarVisible = false,
+        activeTitle = "",
+      )
     }
-    runCatching { context.startActivity(intent) }
+  }
+
+  fun openSystemTtsSettings() {
+    selector.openSystemTtsSettings()
   }
 
   fun clearError() {
-    _state.update { it.copy(errorMessage = null) }
+    _state.update { it.copy(errorMessage = null, warningMessage = null) }
   }
 
   fun release() {
     stopCurrentPlaybackOnly()
-    runCatching { exoPlayer?.release() }
-    exoPlayer = null
-    runCatching {
-      fallbackTts?.stop()
-      fallbackTts?.shutdown()
-    }
-    fallbackTts = null
+    piperEngine.release()
+    systemEngine.release()
+    googleEngine.release()
+  }
+
+  companion object {
+    private const val TAG = "ArabicTtsManager"
   }
 }

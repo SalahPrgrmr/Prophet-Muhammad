@@ -43,4 +43,20 @@ data class LegalGuideRoute(
   val initialTab: Int = 0, // 0 = Guide, 1 = Terms, 2 = Privacy, 3 = Rights
 )
 
+@Serializable object DailyAdhkarRoute
+
+@Serializable object IbadatDashboardRoute
+
 @Serializable object SettingsRoute
+
+@Serializable object SettingsAppearanceRoute
+
+@Serializable object SettingsAudioRoute
+
+@Serializable object SettingsNotificationsRoute
+
+@Serializable object SettingsReadingRoute
+
+@Serializable object SettingsBackupRoute
+
+@Serializable object SettingsAboutRoute

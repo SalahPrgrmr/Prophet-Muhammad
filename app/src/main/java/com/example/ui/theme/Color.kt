@@ -23,15 +23,15 @@ val LightAccent = Color(0xFF0284C7)
 val LightGold = Color(0xFFC59B27)
 val LightOutline = Color(0xFFC5DCF0)
 
-// Warm Gray & Sky Slate Mode
-val GrayBg = Color(0xFFE8ECEF)
-val GraySurface = Color(0xFFF4F7FA)
-val GraySurfaceVariant = Color(0xFFD9E2EA)
-val GrayTextPrimary = Color(0xFF1A2530)
-val GrayTextSecondary = Color(0xFF4F5E6D)
-val GrayAccent = Color(0xFF2B6FA6)
-val GrayGold = Color(0xFFB38B22)
-val GrayOutline = Color(0xFFBCC7D2)
+// Warm Gray & Sky Slate Mode (Comfortable Lighter Dark Theme)
+val GrayBg = Color(0xFF1F252C)
+val GraySurface = Color(0xFF283039)
+val GraySurfaceVariant = Color(0xFF333D48)
+val GrayTextPrimary = Color(0xFFEEF3F8)
+val GrayTextSecondary = Color(0xFFB6C5D4)
+val GrayAccent = Color(0xFF56CCF2)
+val GrayGold = Color(0xFFE2B94B)
+val GrayOutline = Color(0xFF3E4A58)
 
 // Night Dark Mode with Luminous Sky Blue
 val DarkBg = Color(0xFF0B1118)
@@ -55,12 +55,12 @@ data class IslamicExtraColors(
 
 val LocalIslamicColors = staticCompositionLocalOf {
   IslamicExtraColors(
-    goldAccent = LightGold,
-    cardBorder = LightOutline,
-    ayahHighlight = LightAccent.copy(alpha = 0.16f),
-    warmSurface = LightSurfaceVariant,
-    skyGlow = Color(0xFF38BDF8),
-    isDark = false,
+    goldAccent = GrayGold,
+    cardBorder = GrayOutline,
+    ayahHighlight = GrayAccent.copy(alpha = 0.20f),
+    warmSurface = GraySurfaceVariant,
+    skyGlow = Color(0xFF56CCF2),
+    isDark = true,
   )
 }
 
@@ -87,17 +87,17 @@ val HeritageLightColorScheme =
   )
 
 val WarmGrayColorScheme =
-  lightColorScheme(
+  darkColorScheme(
     primary = GrayAccent,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD2E4F5),
-    onPrimaryContainer = Color(0xFF102E4A),
+    onPrimary = Color(0xFF062536),
+    primaryContainer = Color(0xFF174563),
+    onPrimaryContainer = Color(0xFFC8EFFF),
     secondary = GrayGold,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEFE4C7),
-    onSecondaryContainer = Color(0xFF3A2D07),
-    tertiary = Color(0xFF3D7A8A),
-    onTertiary = Color.White,
+    onSecondary = Color(0xFF2A2002),
+    secondaryContainer = Color(0xFF473A14),
+    onSecondaryContainer = Color(0xFFF9E8B2),
+    tertiary = Color(0xFF7DD3FC),
+    onTertiary = Color(0xFF072B3F),
     background = GrayBg,
     onBackground = GrayTextPrimary,
     surface = GraySurface,
@@ -105,7 +105,7 @@ val WarmGrayColorScheme =
     surfaceVariant = GraySurfaceVariant,
     onSurfaceVariant = GrayTextSecondary,
     outline = GrayOutline,
-    outlineVariant = Color(0xFFC9D4DF),
+    outlineVariant = Color(0xFF313B47),
   )
 
 val NightDarkColorScheme =

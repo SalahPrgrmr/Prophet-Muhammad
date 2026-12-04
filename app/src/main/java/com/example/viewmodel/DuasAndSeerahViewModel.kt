@@ -41,16 +41,17 @@ data class DuasUiState(
 class DuasViewModel(
   private val userRecordsDao: UserRecordsDao,
   private val settingsDataStore: com.example.data.local.SettingsDataStore,
+  private val ibadatProgressRepository: com.example.data.repository.IbadatProgressRepository,
   val ttsManager: ArabicTtsManager,
 ) : ViewModel() {
 
   private val queryFlow = MutableStateFlow("")
   private val categoryFlow = MutableStateFlow(DuaCategory.ALL)
   private val selectedDuaFlow = MutableStateFlow<DuaSituation?>(null)
+  private val trackedDuasSession = mutableSetOf<String>()
 
   val ttsState: StateFlow<TtsUiState> = ttsManager.state
-  val settings: StateFlow<com.example.data.local.UserSettings> = settingsDataStore.settingsFlow
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.data.local.UserSettings())
+  val settings: StateFlow<com.example.data.local.UserSettings> = settingsDataStore.settingsState
 
   val uiState: StateFlow<DuasUiState> = combine(
     queryFlow,
@@ -96,12 +97,18 @@ class DuasViewModel(
     if (id == null) {
       selectedDuaFlow.value = null
     } else {
-      selectedDuaFlow.value = DuasSeedData.allDuas.firstOrNull { it.id == id }
+      val found = DuasSeedData.allDuas.firstOrNull { it.id == id }
+      selectDua(found)
     }
   }
 
   fun selectDua(dua: DuaSituation?) {
     selectedDuaFlow.value = dua
+    if (dua != null && trackedDuasSession.add(dua.id)) {
+      viewModelScope.launch {
+        ibadatProgressRepository.incrementDuaRead(1)
+      }
+    }
   }
 
   fun toggleBookmark(dua: DuaSituation, folderName: String = "عام") {
@@ -134,8 +141,7 @@ class SeerahViewModel(
   private val selectedChapterSlug = MutableStateFlow<String?>(null)
   val chapters: List<SeerahChapter> = SeerahSeedData.chapters
   val ttsState: StateFlow<TtsUiState> = ttsManager.state
-  val settings: StateFlow<com.example.data.local.UserSettings> = settingsDataStore.settingsFlow
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.data.local.UserSettings())
+  val settings: StateFlow<com.example.data.local.UserSettings> = settingsDataStore.settingsState
 
   val selectedChapter: StateFlow<SeerahChapter?> = selectedChapterSlug.combine(
     userRecordsDao.observeAllBookmarks()
@@ -177,17 +183,48 @@ class AppViewModelFactory(private val app: ProphetMuhammadApp) : ViewModelProvid
   override fun <T : ViewModel> create(modelClass: Class<T>): T {
     return when {
       modelClass.isAssignableFrom(DuasViewModel::class.java) ->
-        DuasViewModel(app.database.userRecordsDao(), app.settingsDataStore, app.ttsManager) as T
+        DuasViewModel(
+          userRecordsDao = app.database.userRecordsDao(),
+          settingsDataStore = app.settingsDataStore,
+          ibadatProgressRepository = app.ibadatProgressRepository,
+          ttsManager = app.ttsManager,
+        ) as T
       modelClass.isAssignableFrom(SeerahViewModel::class.java) ->
         SeerahViewModel(app.database.userRecordsDao(), app.settingsDataStore, app.ttsManager) as T
       modelClass.isAssignableFrom(QuranViewModel::class.java) ->
-        QuranViewModel(app.quranRepository, app.database.userRecordsDao(), app.settingsDataStore, app.quranAudioPlayer) as T
+        QuranViewModel(
+          quranRepository = app.quranRepository,
+          surahBenefitsRepository = app.surahBenefitsRepository,
+          userRecordsDao = app.database.userRecordsDao(),
+          settingsDataStore = app.settingsDataStore,
+          audioPlayer = app.quranAudioPlayer,
+        ) as T
       modelClass.isAssignableFrom(HadithViewModel::class.java) ->
-        HadithViewModel(app.hadithRepository, app.database.userRecordsDao(), app.settingsDataStore, app.ttsManager) as T
+        HadithViewModel(
+          hadithRepository = app.hadithRepository,
+          userRecordsDao = app.database.userRecordsDao(),
+          settingsDataStore = app.settingsDataStore,
+          ibadatProgressRepository = app.ibadatProgressRepository,
+          ttsManager = app.ttsManager,
+        ) as T
       modelClass.isAssignableFrom(HomeAndSearchViewModel::class.java) ->
         HomeAndSearchViewModel(app.quranRepository, app.hadithRepository, app.database.userRecordsDao(), app.settingsDataStore) as T
+      modelClass.isAssignableFrom(IbadatViewModel::class.java) ->
+        IbadatViewModel(
+          ibadatProgressRepository = app.ibadatProgressRepository,
+          userRecordsDao = app.database.userRecordsDao(),
+          settingsDataStore = app.settingsDataStore,
+          ttsManager = app.ttsManager,
+        ) as T
       modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-        SettingsViewModel(app.applicationContext, app.settingsDataStore, app.ttsManager) as T
+        SettingsViewModel(
+          appContext = app.applicationContext,
+          settingsDataStore = app.settingsDataStore,
+          ttsManager = app.ttsManager,
+          userRecordsDao = app.database.userRecordsDao(),
+          dailyProgressDao = app.database.dailyProgressDao(),
+          cacheAdminDao = app.database.cacheAdminDao(),
+        ) as T
       else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
   }

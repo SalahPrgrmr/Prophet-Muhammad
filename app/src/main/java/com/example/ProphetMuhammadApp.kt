@@ -4,7 +4,9 @@ import android.app.Application
 import com.example.data.local.AppDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.repository.HadithRepository
+import com.example.data.repository.IbadatProgressRepository
 import com.example.data.repository.QuranRepository
+import com.example.data.repository.SurahBenefitsRepository
 import com.example.service.ArabicTtsManager
 import com.example.service.QuranAudioPlayer
 
@@ -12,7 +14,13 @@ class ProphetMuhammadApp : Application() {
   val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
   val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(this) }
   val quranRepository: QuranRepository by lazy { QuranRepository(this, database.quranDao()) }
-  val hadithRepository: HadithRepository by lazy { HadithRepository(database.hadithDao()) }
+  val surahBenefitsRepository: SurahBenefitsRepository by lazy {
+    SurahBenefitsRepository(this, database.surahBenefitDao())
+  }
+  val hadithRepository: HadithRepository by lazy { HadithRepository(this, database.hadithDao()) }
+  val ibadatProgressRepository: IbadatProgressRepository by lazy {
+    IbadatProgressRepository(database.dailyProgressDao())
+  }
   val quranAudioPlayer: QuranAudioPlayer by lazy {
     QuranAudioPlayer(this, quranRepository).apply {
       onBeforeStartPlayback = {
