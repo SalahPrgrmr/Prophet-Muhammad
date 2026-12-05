@@ -58,6 +58,68 @@ object ArabicTextFormatter {
     return if (showDiacritics) text else stripTashkeelOnly(text)
   }
 
+  /**
+   * Cuts the opening Basmalah prefix ONLY from Ayah 1 of Surahs 2..114 (excluding Surah 9 At-Tawbah),
+   * because Quran APIs prepend Basmalah onto Ayah 1 while Mushaf displays it in the Surah header.
+   * - Surah 1 (Al-Fatihah): Basmalah IS Ayah 1, kept untouched.
+   * - Surah 9 (At-Tawbah): Has no Basmalah, kept untouched.
+   * - Any Ayah > 1 (e.g. Surah 27 Ayah 30): Kept 100% untouched.
+   */
+  fun stripLeadingBasmalahFromAyah1(
+    surahNumber: Int,
+    ayahNumberInSurah: Int,
+    rawText: String,
+  ): String {
+    if (surahNumber == 1 || surahNumber == 9 || ayahNumberInSurah != 1) {
+      return rawText
+    }
+    val trimmed = rawText.trimStart('\uFEFF', ' ', '\t', '\n', '\r', '\u00A0')
+    if (trimmed.isEmpty()) return rawText
+
+    val norm = StringBuilder(trimmed.length)
+    val endIdxAfterChar = ArrayList<Int>(trimmed.length)
+    var lastWasSpace = true
+
+    for (i in trimmed.indices) {
+      val ch = trimmed[i]
+      if (ch == '\u0640' || TASHKEEL_REGEX.matches(ch.toString())) {
+        continue
+      }
+      if (ch.isWhitespace() || ch == '\u00A0') {
+        if (!lastWasSpace) {
+          norm.append(' ')
+          endIdxAfterChar.add(i + 1)
+          lastWasSpace = true
+        }
+        continue
+      }
+      lastWasSpace = false
+      val mapped = when (ch) {
+        'ٱ', 'أ', 'إ', 'آ' -> 'ا'
+        else -> ch
+      }
+      norm.append(mapped)
+      endIdxAfterChar.add(i + 1)
+    }
+
+    val target = "بسم الله الرحمن الرحيم"
+    val normStr = norm.toString()
+    if (!normStr.startsWith(target)) {
+      return rawText
+    }
+    var cutIdx = endIdxAfterChar[target.length - 1]
+    while (cutIdx < trimmed.length) {
+      val ch = trimmed[cutIdx]
+      if (ch.isWhitespace() || ch == '\u00A0' || ch == '\u0640' || TASHKEEL_REGEX.matches(ch.toString())) {
+        cutIdx++
+      } else {
+        break
+      }
+    }
+    val remainder = trimmed.substring(cutIdx).trim()
+    return if (remainder.isNotEmpty()) remainder else rawText
+  }
+
   fun cleanHtmlAndEntities(raw: String): String {
     if (raw.isBlank()) return ""
     var cleaned = HTML_LINE_BREAK_REGEX.replace(raw, "\n")

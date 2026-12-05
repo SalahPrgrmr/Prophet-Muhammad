@@ -47,6 +47,7 @@ data class QuranPlayerState(
   val ayahRepeatCount: Int = 1,
   val currentAyahRepeatIteration: Int = 1,
   val playbackSpeed: Float = 1.0f,
+  val qualityKbps: Int = 128,
   val isMiniPlayerVisible: Boolean = false,
   val errorMessage: String? = null,
 )
@@ -71,9 +72,23 @@ class QuranAudioPlayer(
   private var offlinePreferredReciterId: String = ""
   private var preferredQualityKbps: Int = 128
 
+  private data class PlaybackResumeAnchor(
+    val surahNumber: Int,
+    val ayahList: List<AyahItem>,
+    val ayahNumberInSurah: Int,
+    val repeatIteration: Int,
+    val inAyahOffsetMs: Long,
+    val surahPositionMs: Long,
+    val reciterId: String,
+    val autoPlay: Boolean,
+  )
+
   private var activeSurahTimings: List<AyahTimingSegment> = emptyList()
   private var activeTimingsAreExact: Boolean = false
   private var pendingFullSurahSeekAyah: Int = 0
+  private var pendingInAyahSeekMs: Long = 0L
+  private var pendingFullSurahSeekMs: Long = -1L
+  private var pendingAutoPlayAfterSeek: Boolean = true
   private var lastExactRepeatAyah: Int = -1
   private var exactRepeatIteration: Int = 1
 
@@ -114,6 +129,10 @@ class QuranAudioPlayer(
         _state.update { it.copy(isBuffering = buffering) }
         if (playbackState == Player.STATE_READY) {
           syncPlaybackState()
+          if (!_state.value.isFullSurahMode || pendingFullSurahSeekAyah == 0) {
+            pendingInAyahSeekMs = 0L
+            pendingFullSurahSeekMs = -1L
+          }
         }
         if (playbackState == Player.STATE_ENDED) {
           stopProgressPolling()
@@ -139,8 +158,17 @@ class QuranAudioPlayer(
         val current = _state.value
         if (!usingFallbackSource && currentAyahList.isNotEmpty() && !current.isOfflinePlayback) {
           val startAyah = current.currentAyahInSurah.takeIf { it > 0 }
+            ?: pendingFullSurahSeekAyah.takeIf { it > 0 }
             ?: currentAyahList.first().ayahNumberInSurah
-          val switched = tryPlayWithFallback(current.surahNumber, currentAyahList, startAyah, current.reciterId)
+          val resumeMs = if (pendingInAyahSeekMs > 0L) pendingInAyahSeekMs else player.currentPosition.coerceAtLeast(0L)
+          val switched = tryPlayWithFallback(
+            surahNumber = current.surahNumber,
+            ayahList = currentAyahList,
+            startAyahInSurah = startAyah,
+            reciterId = current.reciterId,
+            initialOffsetInAyahMs = resumeMs,
+            autoPlay = pendingAutoPlayAfterSeek || current.isPlaying || current.isBuffering,
+          )
           if (switched) return
         }
         _state.update {
@@ -207,23 +235,43 @@ class QuranAudioPlayer(
       activeTimingsAreExact = false
     }
 
-    if (pendingFullSurahSeekAyah > 1 && activeSurahTimings.isNotEmpty() && durMs > 0L) {
+    if (pendingFullSurahSeekAyah > 0 && activeSurahTimings.isNotEmpty() && durMs > 0L) {
       val targetSeg = activeSurahTimings.firstOrNull { it.ayahNumber == pendingFullSurahSeekAyah }
+      val savedOffsetMs = pendingInAyahSeekMs
+      val savedAutoPlay = pendingAutoPlayAfterSeek
       pendingFullSurahSeekAyah = 0
+      pendingInAyahSeekMs = 0L
+      pendingFullSurahSeekMs = -1L
       if (targetSeg != null) {
+        val maxOffset = (targetSeg.endMs - targetSeg.startMs - 250L).coerceAtLeast(0L)
+        val clampedOffset = savedOffsetMs.coerceIn(0L, maxOffset)
+        val targetMs = targetSeg.startMs + clampedOffset
         lastExactRepeatAyah = targetSeg.ayahNumber
         exactRepeatIteration = 1
-        player.seekTo(targetSeg.startMs)
+        player.seekTo(targetMs)
+        if (savedAutoPlay) {
+          player.playWhenReady = true
+          player.play()
+        }
         _state.update {
           it.copy(
             currentAyahInSurah = targetSeg.ayahNumber,
             currentAyahRepeatIteration = 1,
-            positionMs = targetSeg.startMs,
+            positionMs = targetMs,
             durationMs = durMs,
           )
         }
         return
+      } else if (savedAutoPlay) {
+        player.playWhenReady = true
+        player.play()
       }
+    }
+
+    // Do not let 0ms buffering ticks overwrite currentAyahInSurah while a seek is still pending
+    if (pendingFullSurahSeekAyah > 0) {
+      _state.update { it.copy(durationMs = durMs) }
+      return
     }
 
     val timings = activeSurahTimings
@@ -295,34 +343,130 @@ class QuranAudioPlayer(
     startAyahInSurah: Int = 1,
     reciterId: String,
   ) {
+    playSurahFromAyahInternal(
+      surahNumber = surahNumber,
+      ayahList = ayahList,
+      startAyahInSurah = startAyahInSurah,
+      reciterId = reciterId,
+      initialRepeatIteration = 1,
+      initialOffsetInAyahMs = 0L,
+      initialFullSurahPositionMs = -1L,
+      autoPlay = true,
+    )
+  }
+
+  private fun captureResumeAnchor(): PlaybackResumeAnchor {
+    val cur = _state.value
+    val hasPreparedMedia = player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE
+    val livePosMs = if (hasPreparedMedia) player.currentPosition.coerceAtLeast(0L) else cur.positionMs.coerceAtLeast(0L)
+    val wasActivePlaying = player.isPlaying || cur.isPlaying || cur.isBuffering || (pendingFullSurahSeekAyah > 0 && pendingAutoPlayAfterSeek)
+
+    return if (!cur.isFullSurahMode) {
+      val entry = if (hasPreparedMedia) expandedPlaylistEntries.getOrNull(player.currentMediaItemIndex) else null
+      val ayahNum = entry?.first?.ayahNumberInSurah
+        ?: pendingFullSurahSeekAyah.takeIf { it > 0 }
+        ?: cur.currentAyahInSurah.takeIf { it > 0 }
+        ?: currentAyahList.firstOrNull()?.ayahNumberInSurah
+        ?: 1
+      val iter = entry?.second ?: cur.currentAyahRepeatIteration.coerceAtLeast(1)
+      val offsetMs = if (livePosMs > 0L) livePosMs else pendingInAyahSeekMs.coerceAtLeast(0L)
+      PlaybackResumeAnchor(
+        surahNumber = cur.surahNumber,
+        ayahList = currentAyahList,
+        ayahNumberInSurah = ayahNum,
+        repeatIteration = iter,
+        inAyahOffsetMs = offsetMs,
+        surahPositionMs = -1L,
+        reciterId = cur.reciterId,
+        autoPlay = wasActivePlaying,
+      )
+    } else {
+      val surahPos = when {
+        pendingFullSurahSeekMs >= 0L && (!hasPreparedMedia || livePosMs == 0L) -> pendingFullSurahSeekMs
+        livePosMs > 0L -> livePosMs
+        else -> cur.positionMs.coerceAtLeast(0L)
+      }
+      val matchedSeg = activeSurahTimings.lastOrNull { surahPos >= it.startMs }
+      val ayahNum = pendingFullSurahSeekAyah.takeIf { it > 0 }
+        ?: matchedSeg?.ayahNumber
+        ?: cur.currentAyahInSurah.takeIf { it > 0 }
+        ?: currentAyahList.firstOrNull()?.ayahNumberInSurah
+        ?: 1
+      val inAyahOff = when {
+        matchedSeg != null && pendingFullSurahSeekAyah == 0 -> (surahPos - matchedSeg.startMs).coerceAtLeast(0L)
+        pendingInAyahSeekMs > 0L -> pendingInAyahSeekMs
+        else -> 0L
+      }
+      PlaybackResumeAnchor(
+        surahNumber = cur.surahNumber,
+        ayahList = currentAyahList,
+        ayahNumberInSurah = ayahNum,
+        repeatIteration = 1,
+        inAyahOffsetMs = inAyahOff,
+        surahPositionMs = surahPos,
+        reciterId = cur.reciterId,
+        autoPlay = wasActivePlaying,
+      )
+    }
+  }
+
+  private fun playSurahFromAyahInternal(
+    surahNumber: Int,
+    ayahList: List<AyahItem>,
+    startAyahInSurah: Int = 1,
+    reciterId: String,
+    initialRepeatIteration: Int = 1,
+    initialOffsetInAyahMs: Long = 0L,
+    initialFullSurahPositionMs: Long = -1L,
+    autoPlay: Boolean = true,
+  ) {
     if (ayahList.isEmpty()) return
     val sessionId = ++activePlaybackSessionId
     fullSurahLoadJob?.cancel()
+    stopProgressPolling()
+    expandedPlaylistEntries = emptyList()
+    player.stop()
+    player.clearMediaItems()
     currentAyahList = ayahList
     usingFallbackSource = false
     activeSurahTimings = emptyList()
     activeTimingsAreExact = false
-    pendingFullSurahSeekAyah = startAyahInSurah
-    lastExactRepeatAyah = startAyahInSurah.coerceAtLeast(1)
-    exactRepeatIteration = 1
+
+    val safeStartAyah = startAyahInSurah.coerceIn(
+      ayahList.first().ayahNumberInSurah,
+      ayahList.last().ayahNumberInSurah,
+    )
+    val safeOffsetMs = initialOffsetInAyahMs.coerceAtLeast(0L)
+    val safeFullSurahMs = initialFullSurahPositionMs
+    pendingFullSurahSeekAyah = safeStartAyah
+    pendingInAyahSeekMs = safeOffsetMs
+    pendingFullSurahSeekMs = safeFullSurahMs
+    pendingAutoPlayAfterSeek = autoPlay
+    lastExactRepeatAyah = safeStartAyah
+    exactRepeatIteration = initialRepeatIteration.coerceAtLeast(1)
 
     val surahName = QuranMetaSeedData.surahs.getOrNull(surahNumber - 1)?.nameAr ?: "سورة $surahNumber"
     val requestedReciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId }
     val requestedReciterName = requestedReciter?.nameAr ?: reciterId
     val repeatCount = _state.value.ayahRepeatCount.coerceIn(1, 7)
 
-    onBeforeStartPlayback?.invoke()
+    if (autoPlay) {
+      onBeforeStartPlayback?.invoke()
+    }
     player.setPlaybackSpeed(_state.value.playbackSpeed.coerceIn(0.75f, 1.5f))
 
     _state.update {
       it.copy(
         surahNumber = surahNumber,
         surahNameAr = surahName,
-        currentAyahInSurah = startAyahInSurah.coerceIn(1, ayahList.last().ayahNumberInSurah),
+        currentAyahInSurah = safeStartAyah,
+        currentAyahRepeatIteration = exactRepeatIteration,
         reciterId = reciterId,
         reciterNameAr = requestedReciterName,
-        isBuffering = true,
+        isPlaying = false,
+        isBuffering = autoPlay,
         isMiniPlayerVisible = true,
+        positionMs = if (safeFullSurahMs >= 0L) safeFullSurahMs else safeOffsetMs,
         errorMessage = null,
       )
     }
@@ -354,11 +498,13 @@ class QuranAudioPlayer(
       val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == activeReciterId }
       val reciterName = reciter?.nameAr ?: activeReciterId
 
-      MediaPlaybackService.startForQuran(
-        context = context,
-        surahTitle = "سورة $surahName",
-        reciterName = reciterName,
-      )
+      if (autoPlay) {
+        MediaPlaybackService.startForQuran(
+          context = context,
+          surahTitle = "سورة $surahName",
+          reciterName = reciterName,
+        )
+      }
 
       if (resolution.isFullSurahLocal && resolution.localFullSurahFile != null) {
         val localUri = resolution.localFullSurahFile.toURI().toString()
@@ -367,26 +513,32 @@ class QuranAudioPlayer(
           surahNumber = surahNumber,
           surahName = surahName,
           ayahList = ayahList,
-          startAyahInSurah = startAyahInSurah,
+          startAyahInSurah = safeStartAyah,
           reciterId = activeReciterId,
           reciterName = reciterName,
           preResolvedUrl = localUri,
           isOfflineLocal = true,
+          initialOffsetInAyahMs = safeOffsetMs,
+          initialFullSurahPositionMs = safeFullSurahMs,
+          autoPlay = autoPlay,
         )
         return@launch
       }
 
-      if (!resolution.isLocalPlayback && reciter?.isFullSurahOnly == true) {
+      if (!resolution.isLocalPlayback && quranRepository.shouldPreferFullSurahForQuality(activeReciterId, preferredQualityKbps)) {
         startFullSurahSyncedPlayback(
           sessionId = sessionId,
           surahNumber = surahNumber,
           surahName = surahName,
           ayahList = ayahList,
-          startAyahInSurah = startAyahInSurah,
+          startAyahInSurah = safeStartAyah,
           reciterId = activeReciterId,
           reciterName = reciterName,
           preResolvedUrl = null,
           isOfflineLocal = false,
+          initialOffsetInAyahMs = safeOffsetMs,
+          initialFullSurahPositionMs = safeFullSurahMs,
+          autoPlay = autoPlay,
         )
         return@launch
       }
@@ -407,11 +559,21 @@ class QuranAudioPlayer(
         buildMediaItem(uriStr, surahNumber, surahName, ayah.ayahNumberInSurah, reciterName)
       }
 
-      val startIndex = entries.indexOfFirst { it.first.ayahNumberInSurah == startAyahInSurah }.coerceAtLeast(0)
+      val targetIter = initialRepeatIteration.coerceIn(1, repeatCount)
+      val startIndex = entries.indexOfFirst {
+        it.first.ayahNumberInSurah == safeStartAyah && it.second == targetIter
+      }.takeIf { it >= 0 }
+        ?: entries.indexOfFirst { it.first.ayahNumberInSurah == safeStartAyah }.coerceAtLeast(0)
+
+      pendingFullSurahSeekAyah = 0
+      pendingFullSurahSeekMs = -1L
       player.repeatMode = Player.REPEAT_MODE_OFF
-      player.setMediaItems(mediaItems, startIndex, 0L)
+      player.setMediaItems(mediaItems, startIndex, safeOffsetMs)
+      player.playWhenReady = autoPlay
       player.prepare()
-      player.play()
+      if (autoPlay) {
+        player.play()
+      }
 
       _state.update {
         it.copy(
@@ -422,15 +584,17 @@ class QuranAudioPlayer(
           isOfflinePlayback = resolution.isLocalPlayback,
           reciterId = activeReciterId,
           reciterNameAr = reciterName,
-          isBuffering = !resolution.isLocalPlayback,
+          isBuffering = autoPlay && !resolution.isLocalPlayback,
           isMiniPlayerVisible = true,
-          currentAyahRepeatIteration = 1,
-          positionMs = 0L,
+          currentAyahRepeatIteration = entries[startIndex].second,
+          positionMs = safeOffsetMs,
           durationMs = 0L,
           errorMessage = null,
         )
       }
-      startProgressPolling()
+      if (autoPlay) {
+        startProgressPolling()
+      }
     }
   }
 
@@ -444,9 +608,15 @@ class QuranAudioPlayer(
     reciterName: String,
     preResolvedUrl: String? = null,
     isOfflineLocal: Boolean = false,
+    initialOffsetInAyahMs: Long = 0L,
+    initialFullSurahPositionMs: Long = -1L,
+    autoPlay: Boolean = true,
   ) {
     expandedPlaylistEntries = emptyList()
-    val initialAyah = startAyahInSurah.coerceIn(1, ayahList.last().ayahNumberInSurah)
+    val initialAyah = startAyahInSurah.coerceIn(
+      ayahList.first().ayahNumberInSurah,
+      ayahList.last().ayahNumberInSurah,
+    )
     _state.update {
       it.copy(
         surahNumber = surahNumber,
@@ -456,15 +626,17 @@ class QuranAudioPlayer(
         isOfflinePlayback = isOfflineLocal,
         reciterId = reciterId,
         reciterNameAr = reciterName,
-        isBuffering = !isOfflineLocal,
+        isBuffering = autoPlay && !isOfflineLocal,
         isMiniPlayerVisible = true,
         currentAyahRepeatIteration = 1,
-        positionMs = 0L,
+        positionMs = if (initialFullSurahPositionMs >= 0L) initialFullSurahPositionMs else 0L,
         durationMs = 0L,
         errorMessage = null,
       )
     }
-    startProgressPolling()
+    if (autoPlay) {
+      startProgressPolling()
+    }
 
     fullSurahLoadJob = scope.launch {
       coroutineScope {
@@ -494,26 +666,80 @@ class QuranAudioPlayer(
         }
 
         val item = buildMediaItem(surahUrl, surahNumber, surahName, initialAyah, reciterName)
-        player.setMediaItem(item)
-        player.repeatMode = if (_state.value.repeatSurahEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        player.prepare()
-        player.play()
 
+        if (initialFullSurahPositionMs >= 0L) {
+          pendingFullSurahSeekAyah = 0
+          pendingInAyahSeekMs = 0L
+          pendingFullSurahSeekMs = initialFullSurahPositionMs
+          player.repeatMode = if (_state.value.repeatSurahEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+          player.setMediaItem(item, initialFullSurahPositionMs)
+          player.playWhenReady = autoPlay
+          player.prepare()
+          if (autoPlay) player.play()
+
+          val exactTimings = timingsDeferred.await()
+          if (sessionId != activePlaybackSessionId) return@coroutineScope
+          if (exactTimings.isNotEmpty()) {
+            activeSurahTimings = exactTimings
+            activeTimingsAreExact = true
+          }
+          return@coroutineScope
+        }
+
+        val needNonZeroSeek = initialAyah > ayahList.first().ayahNumberInSurah || initialOffsetInAyahMs > 0L
+        if (!needNonZeroSeek) {
+          pendingFullSurahSeekAyah = 0
+          pendingInAyahSeekMs = 0L
+          pendingFullSurahSeekMs = -1L
+          player.repeatMode = if (_state.value.repeatSurahEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+          player.setMediaItem(item, 0L)
+          player.playWhenReady = autoPlay
+          player.prepare()
+          if (autoPlay) player.play()
+
+          val exactTimings = timingsDeferred.await()
+          if (sessionId != activePlaybackSessionId) return@coroutineScope
+          if (exactTimings.isNotEmpty()) {
+            activeSurahTimings = exactTimings
+            activeTimingsAreExact = true
+          }
+          return@coroutineScope
+        }
+
+        // Resolving exact Ayah/millisecond timestamp BEFORE starting audio so 0:00 never plays
         val exactTimings = timingsDeferred.await()
         if (sessionId != activePlaybackSessionId) return@coroutineScope
+
         if (exactTimings.isNotEmpty()) {
           activeSurahTimings = exactTimings
           activeTimingsAreExact = true
-          if (pendingFullSurahSeekAyah > 1 && player.duration > 0L) {
-            val targetSeg = exactTimings.firstOrNull { it.ayahNumber == pendingFullSurahSeekAyah }
-            pendingFullSurahSeekAyah = 0
-            if (targetSeg != null) {
-              lastExactRepeatAyah = targetSeg.ayahNumber
-              exactRepeatIteration = 1
-              player.seekTo(targetSeg.startMs)
-            }
+          val targetSeg = exactTimings.firstOrNull { it.ayahNumber == initialAyah }
+          val seekMs = if (targetSeg != null) {
+            val maxOff = (targetSeg.endMs - targetSeg.startMs - 250L).coerceAtLeast(0L)
+            targetSeg.startMs + initialOffsetInAyahMs.coerceIn(0L, maxOff)
+          } else {
+            0L
           }
-          syncPlaybackState()
+          pendingFullSurahSeekAyah = 0
+          pendingInAyahSeekMs = 0L
+          pendingFullSurahSeekMs = seekMs
+          lastExactRepeatAyah = initialAyah
+          exactRepeatIteration = 1
+          player.repeatMode = if (_state.value.repeatSurahEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+          player.setMediaItem(item, seekMs)
+          player.playWhenReady = autoPlay
+          player.prepare()
+          if (autoPlay) player.play()
+          _state.update { it.copy(positionMs = seekMs, currentAyahInSurah = initialAyah) }
+        } else {
+          // Exact timings unavailable: prepare paused, wait for duration in syncPlaybackState(), seek, then play
+          pendingFullSurahSeekAyah = initialAyah
+          pendingInAyahSeekMs = initialOffsetInAyahMs
+          pendingAutoPlayAfterSeek = autoPlay
+          player.repeatMode = if (_state.value.repeatSurahEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+          player.setMediaItem(item)
+          player.playWhenReady = false
+          player.prepare()
         }
       }
     }
@@ -524,18 +750,23 @@ class QuranAudioPlayer(
     ayahList: List<AyahItem>,
     startAyahInSurah: Int,
     reciterId: String,
+    initialOffsetInAyahMs: Long = 0L,
+    autoPlay: Boolean = true,
   ): Boolean {
     val firstAyah = ayahList.firstOrNull { it.ayahNumberInSurah == startAyahInSurah } ?: ayahList.first()
     val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId }
     val surahName = QuranMetaSeedData.surahs.getOrNull(surahNumber - 1)?.nameAr ?: "سورة $surahNumber"
     val reciterName = reciter?.nameAr ?: reciterId
+    val wasFullSurahMode = _state.value.isFullSurahMode
     val testUrl = quranRepository.getFallbackAyahAudioUrl(reciterId, surahNumber, firstAyah.ayahNumberInSurah, firstAyah.globalNumber)
 
     usingFallbackSource = true
 
-    if (reciter?.islamicNetworkId == null) {
+    if (!wasFullSurahMode && reciter?.islamicNetworkId == null && reciter?.mp3QuranSlug != null) {
       val sessionId = ++activePlaybackSessionId
       pendingFullSurahSeekAyah = startAyahInSurah
+      pendingInAyahSeekMs = initialOffsetInAyahMs.coerceAtLeast(0L)
+      pendingAutoPlayAfterSeek = autoPlay
       startFullSurahSyncedPlayback(
         sessionId = sessionId,
         surahNumber = surahNumber,
@@ -544,11 +775,14 @@ class QuranAudioPlayer(
         startAyahInSurah = startAyahInSurah,
         reciterId = reciterId,
         reciterName = reciterName,
+        initialOffsetInAyahMs = initialOffsetInAyahMs.coerceAtLeast(0L),
+        autoPlay = autoPlay,
       )
       return true
     }
 
-    if (testUrl == null) return false
+    val canFallbackPerAyah = reciter?.islamicNetworkId != null || (wasFullSurahMode && reciter?.everyAyahFolder != null)
+    if (!canFallbackPerAyah || testUrl == null) return false
 
     val repeatCount = _state.value.ayahRepeatCount.coerceIn(1, 7)
     val entries = ayahList.flatMap { ayah -> (1..repeatCount).map { iter -> ayah to iter } }
@@ -561,10 +795,16 @@ class QuranAudioPlayer(
     }
 
     val startIndex = entries.indexOfFirst { it.first.ayahNumberInSurah == startAyahInSurah }.coerceAtLeast(0)
-    player.setMediaItems(mediaItems, startIndex, 0L)
+    pendingFullSurahSeekAyah = 0
+    _state.update { it.copy(isFullSurahMode = false) }
+    player.repeatMode = Player.REPEAT_MODE_OFF
+    player.setMediaItems(mediaItems, startIndex, initialOffsetInAyahMs.coerceAtLeast(0L))
+    player.playWhenReady = autoPlay
     player.prepare()
-    player.play()
-    startProgressPolling()
+    if (autoPlay) {
+      player.play()
+      startProgressPolling()
+    }
     return true
   }
 
@@ -596,26 +836,57 @@ class QuranAudioPlayer(
     offlinePreferredReciterId: String = this.offlinePreferredReciterId,
     downloadQualityKbps: Int = this.preferredQualityKbps,
   ) {
-    this.offlinePreferredReciterId = offlinePreferredReciterId
-    this.preferredQualityKbps = downloadQualityKbps
+    val oldQuality = this.preferredQualityKbps
+    val oldRepeat = _state.value.ayahRepeatCount
     val clampedSpeed = playbackSpeed.coerceIn(0.75f, 1.5f)
     val clampedRepeat = ayahRepeatCount.coerceIn(1, 7)
-    val oldRepeat = _state.value.ayahRepeatCount
+
+    val hasActiveSession = currentAyahList.isNotEmpty() &&
+      (_state.value.isPlaying || _state.value.isBuffering || _state.value.isMiniPlayerVisible || player.mediaItemCount > 0)
+    val qualityChangedWhileActiveOnline = oldQuality != downloadQualityKbps &&
+      hasActiveSession &&
+      !_state.value.isOfflinePlayback
+    val repeatChangedWhileActive = oldRepeat != clampedRepeat &&
+      hasActiveSession &&
+      !_state.value.isFullSurahMode
+
+    // Capture exact live position and pause old stream BEFORE updating state/options
+    val resumeAnchor = if (qualityChangedWhileActiveOnline || repeatChangedWhileActive) {
+      captureResumeAnchor().also {
+        player.pause()
+        stopProgressPolling()
+      }
+    } else {
+      null
+    }
+
+    this.offlinePreferredReciterId = offlinePreferredReciterId
+    this.preferredQualityKbps = downloadQualityKbps
     _state.update {
       it.copy(
         repeatSurahEnabled = repeatSurah,
         autoPlayNextSurah = autoNextSurah,
         ayahRepeatCount = clampedRepeat,
         playbackSpeed = clampedSpeed,
+        qualityKbps = downloadQualityKbps,
       )
     }
     player.setPlaybackSpeed(clampedSpeed)
     if (_state.value.isFullSurahMode) {
       player.repeatMode = if (repeatSurah) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
-    if (oldRepeat != clampedRepeat && _state.value.isPlaying && currentAyahList.isNotEmpty() && !_state.value.isFullSurahMode) {
-      val curAyah = _state.value.currentAyahInSurah.takeIf { it > 0 } ?: 1
-      playSurahFromAyah(_state.value.surahNumber, currentAyahList, curAyah, _state.value.reciterId)
+
+    if (resumeAnchor != null) {
+      playSurahFromAyahInternal(
+        surahNumber = resumeAnchor.surahNumber,
+        ayahList = resumeAnchor.ayahList,
+        startAyahInSurah = resumeAnchor.ayahNumberInSurah,
+        reciterId = resumeAnchor.reciterId,
+        initialRepeatIteration = resumeAnchor.repeatIteration.coerceIn(1, clampedRepeat),
+        initialOffsetInAyahMs = resumeAnchor.inAyahOffsetMs,
+        initialFullSurahPositionMs = resumeAnchor.surahPositionMs,
+        autoPlay = resumeAnchor.autoPlay,
+      )
     }
   }
 

@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.VolumeUp
@@ -106,11 +105,10 @@ fun AdhkarPopupDialog(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(
-                imageVector = Icons.Default.AutoAwesome,
-                contentDescription = null,
+              IslamicIconBadge(
+                kind = IslamicIconKind.MISBAHA,
                 tint = extra.goldAccent,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
               )
               Surface(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),

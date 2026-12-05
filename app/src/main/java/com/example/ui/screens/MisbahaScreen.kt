@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
@@ -69,6 +68,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.AnimatedSacredMandala
 import com.example.ui.components.ArabesqueCardFrame
+import com.example.ui.components.IslamicIconBadge
+import com.example.ui.components.IslamicIconKind
 import com.example.ui.components.ShareCardGenerator
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.LocalIslamicColors
@@ -366,7 +367,11 @@ fun MisbahaScreen(
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = extra.goldAccent)
+          IslamicIconBadge(
+            kind = IslamicIconKind.STAR,
+            tint = extra.goldAccent,
+            modifier = Modifier.size(22.dp),
+          )
           Spacer(Modifier.width(8.dp))
           Text(
             text = "ما شاء الله! أتممت $target تسبيحة، تقبل الله منك.",

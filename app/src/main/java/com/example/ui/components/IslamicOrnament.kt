@@ -46,8 +46,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -330,53 +332,84 @@ fun IslamicSectionDivider(
 
 @Composable
 fun BasmalahHeader(
-  surahName: String,
   revelationType: String,
   ayahCount: Int,
-  showBasmalah: Boolean = true,
-  compact: Boolean = false,
+  showBasmalah: Boolean,
+  compact: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val extra = LocalIslamicColors.current
-  ArabesqueCardFrame(
-    modifier = modifier.fillMaxWidth(),
-    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-    borderColor = extra.goldAccent,
+  val primaryColor = MaterialTheme.colorScheme.primary
+  val goldColor = extra.goldAccent
+  val verticalPad = if (compact) 6.dp else 8.dp
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("surah_compact_header")
+      .clip(RoundedCornerShape(14.dp))
+      .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f)),
   ) {
+    Canvas(modifier = Modifier.matchParentSize()) {
+      val outerInset = 2.dp.toPx()
+      val innerInset = 5.dp.toPx()
+      drawRoundRect(
+        color = goldColor.copy(alpha = 0.85f),
+        topLeft = Offset(outerInset, outerInset),
+        size = Size(size.width - outerInset * 2, size.height - outerInset * 2),
+        cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+        style = Stroke(width = 1.4.dp.toPx()),
+      )
+      drawRoundRect(
+        color = primaryColor.copy(alpha = 0.40f),
+        topLeft = Offset(innerInset, innerInset),
+        size = Size(size.width - innerInset * 2, size.height - innerInset * 2),
+        cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx()),
+        style = Stroke(width = 0.8.dp.toPx()),
+      )
+      val midY = size.height / 2f
+      val motifOffset = innerInset + 8.dp.toPx()
+      drawRubElHizb(
+        center = Offset(motifOffset, midY),
+        radius = 4.6.dp.toPx(),
+        outerColor = goldColor.copy(alpha = 0.85f),
+        innerColor = primaryColor.copy(alpha = 0.75f),
+      )
+      drawRubElHizb(
+        center = Offset(size.width - motifOffset, midY),
+        radius = 4.6.dp.toPx(),
+        outerColor = goldColor.copy(alpha = 0.85f),
+        innerColor = primaryColor.copy(alpha = 0.75f),
+      )
+    }
+
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(vertical = if (compact) 0.dp else 2.dp),
+        .padding(horizontal = 24.dp, vertical = verticalPad),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Text(
-        text = surahName,
-        style = (if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).copy(
-          fontFamily = AmiriFontFamily,
-          fontWeight = FontWeight.Bold,
-        ),
-        color = MaterialTheme.colorScheme.primary,
-        textAlign = TextAlign.Center,
-      )
-      Text(
-        text = "$revelationType • $ayahCount آية",
+        text = "$revelationType • ${com.example.util.ArabicTextFormatter.toArabicDigits(ayahCount)} آية",
         style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
       )
       if (showBasmalah) {
-        if (!compact) {
-          IslamicSectionDivider(color = extra.goldAccent)
-        } else {
-          Spacer(Modifier.height(4.dp))
-        }
+        Spacer(Modifier.height(2.dp))
         Text(
           text = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ",
-          style = MaterialTheme.typography.titleLarge.copy(
+          style = MaterialTheme.typography.titleMedium.copy(
             fontFamily = ScheherazadeFontFamily,
-            fontSize = if (compact) 20.sp else 24.sp,
+            fontSize = if (compact) 20.sp else 22.sp,
+            fontWeight = FontWeight.SemiBold,
           ),
           color = MaterialTheme.colorScheme.onSurface,
           textAlign = TextAlign.Center,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }

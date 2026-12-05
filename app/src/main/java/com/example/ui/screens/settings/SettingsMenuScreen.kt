@@ -17,11 +17,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.Card
@@ -136,7 +136,7 @@ fun SettingsMenuScreen(
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
           SettingsMenuRow(
             title = "الصوت والنطق والأذان",
-            subtitle = "${currentReciter?.nameAr ?: "القارئ"} • ${ttsState.activeEngineTier.shortLabelAr} • $adhanLabel",
+            subtitle = "${currentReciter?.nameAr ?: "القارئ"} • ${settings.downloadQualityKbps} kbps • ${ttsState.activeEngineTier.shortLabelAr} • $adhanLabel",
             icon = Icons.Default.GraphicEq,
             testTag = "settings_menu_audio",
             onClick = onOpenAudio,
@@ -223,7 +223,7 @@ private fun SettingsMenuRow(
     },
     trailingContent = {
       Icon(
-        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+        imageVector = Icons.Filled.KeyboardArrowLeft,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
       )

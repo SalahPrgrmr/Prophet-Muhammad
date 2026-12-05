@@ -164,3 +164,82 @@
 - **الحلول:** إضافة مجموعة `missingAssetSurahs = ConcurrentHashMap.newKeySet<Int>()` لتتبع السور الغائبة محلياً بدلاً من تخزين `null` في الخريطة؛ وبعدها نجح البناء واجتاز جميع اختبارات `gradle :app:testDebugUnitTest` بنجاح (`BUILD SUCCESSFUL`).
 - **حالة المشروع بعد هذا الأمر:** يعمل (تم التحقق من البناء واختبارات Robolectric المحلية).
 - **الخطوة التالية المقترحة:** استكمال إعداد ومراجعة ملفات JSON للسور الـ 94 المتبقية من تفسير ابن كثير والصحاح على دفعات تدريجية.
+
+---
+
+## [2026-12-05 06:27] - تصغير ترويسة السورة وإزالة تكرار البسملة في شاشة القارئ
+- **الطلب:** تصغير الترويسة الزخرفية للسورة لتقليل الحجم مع إبقاء كافة التفاصيل (الاسم، مكية/مدنية، عدد الآيات)، وإزالة البسملة اليدوية من الترويسة لمنع تكرارها مع الآية الأولى القادمة من API، مع احترام استثناء سورة التوبة (9) وسورة النمل (27 آية 30) وعدم حذف أي نص من API.
+- **ما تم تنفيذه:**
+  - إعادة تصميم `BasmalahHeader` في `IslamicOrnament.kt` كشريط مصحفي مضغوط (`surah_compact_header`) يجمع (نوع النزول | اسم السورة | عدد الآيات بالأرقام العربية) في سطر أفقي واحد داخل إطار ذهبي وزخرفي مزدوج، دون طباعة البسملة داخله.
+  - تحديث استدعاءات `BasmalahHeader` الثلاثة في `QuranReaderScreen.kt` (وضع المصحف الحقيقي، صفحة المصحف، وقائمة الآيات).
+  - الإبقاء على نص API في `QuranRepository` كما هو دون أي اقتطاع أو تعديل، مما يضمن ظهور البسملة مرة واحدة فقط من نص API، وعدم ظهورها في سورة التوبة، وبقاء الآية 30 من سورة النمل كاملة كما وردت.
+  - إضافة اختبارَي واجهة Compose عبر Robolectric في `PhaseFeaturesTest.kt` للتحقق من الترويسة المضغوطة وعدم تكرار البسملة.
+- **الملفات المعدلة:**
+  - `app/src/main/java/com/example/ui/components/IslamicOrnament.kt` (تعديل)
+  - `app/src/main/java/com/example/ui/screens/QuranReaderScreen.kt` (تعديل)
+  - `app/src/test/java/com/example/PhaseFeaturesTest.kt` (تعديل)
+- **المشاكل التي واجهتنا:** لا توجد مشاكل.
+- **الحلول:** الاعتماد الكلي على نص API كمصدر وحيد للبسملة القرآنية وتخصيص الترويسة لمعلومات السورة فقط.
+- **حالة المشروع بعد هذا الأمر:** يعمل (بانتظار مراجعة نموذج قصة الكهف والاعتماد للدفعة الأولى من السور).
+- **الخطوة التالية المقترحة:** مواصلة العمل على خطة السور الـ 94 المتبقية بعد اعتماد المستخدم لنموذج قصة أصحاب الكهف.
+
+---
+
+## [2026-12-05 06:42] - قص البسملة من بداية الآية الأولى ووضعها في الترويسة وإزالة اسم السورة المكرر
+- **الطلب:** قص البسملة الزائدة من بداية الآية الأولى القادمة من API ووضعها في الترويسة الزخرفية فقط، مع إزالة اسم السورة من الترويسة لوجوده مسبقاً في الشريط العلوي وأعلى صفحة المصحف.
+- **ما تم تنفيذه:**
+  - إضافة دالة `ArabicTextFormatter.stripLeadingBasmalahFromAyah1` لقص البسملة الافتتاحية فقط من الآية رقم 1 في السور `2..114` باستثناء سورة التوبة (9)، مع الحفاظ التام على آية الفاتحة الأولى، والآية 30 من سورة النمل، وبراءة سورة التوبة.
+  - تطبيق القص في `QuranRepository` عند الحفظ من الشبكة وعند التحويل من Room (`toDomain()`) ليشمل السور المخزنة مسبقاً أيضاً.
+  - تعديل `BasmalahHeader` في `IslamicOrnament.kt` و`QuranReaderScreen.kt` لإزالة اسم السورة والاكتفاء بسطر البيانات (`نوع النزول • عدد الآيات`) والبسملة المتمركزة للسور المناسبة (`surahNumber != 1 && surahNumber != 9`).
+  - تحديث اختبارات `PhaseFeaturesTest.kt` للتحقق من سلوك الترويسة ومنطق قص البسملة عبر حالات الفاتحة والبقرة والتوبة والنمل.
+- **الملفات المعدلة:**
+  - `app/src/main/java/com/example/util/ArabicTextFormatter.kt` (تعديل)
+  - `app/src/main/java/com/example/data/repository/QuranRepository.kt` (تعديل)
+  - `app/src/main/java/com/example/ui/components/IslamicOrnament.kt` (تعديل)
+  - `app/src/main/java/com/example/ui/screens/QuranReaderScreen.kt` (تعديل)
+  - `app/src/test/java/com/example/PhaseFeaturesTest.kt` (تعديل)
+- **المشاكل التي واجهتنا:** لا توجد مشاكل.
+- **الحلول:** معالجة الرسم العثماني والبسيط (`ٱ`، التشكيل، والمسافات) داخل `stripLeadingBasmalahFromAyah1` بدقة عند بداية الآية 1 فقط.
+- **حالة المشروع بعد هذا الأمر:** يعمل (تم التحقق من البناء واختبارات الوحدة).
+- **الخطوة التالية المقترحة:** انتظار مراجعة المستخدم لنموذج قصة الكهف للمضي في دفعات السور المتبقية.
+
+---
+
+## [2026-12-05 06:58] - ملاءمة صفحة المصحف الحقيقي، تصحيح اتجاه التقليب والأسهم، تنقية الأيقونات، وجودة صوت القارئ
+- **الطلب:** عرض صفحة المصحف الحقيقي بالكامل متلائمة بين الترويسة والمشغل السفلي مع قلب الصفحة التالية بالسحب من اليسار لليمين والسابقة بالعكس، تصحيح اتجاه الأسهم واستبدال أي أيقونات ذكاء اصطناعي أو غير دينية، وإضافة خيار جودة صوت القارئ حسب سرعة الإنترنت في الإعدادات ومشغل التلاوة.
+- **ما تم تنفيذه:**
+  - تحديث `RealMushafPageContent` في `QuranReaderScreen.kt` باستخدام `BoxWithConstraints` و`rememberTextMeasurer` لحساب مقاس الخط وتباعد الأسطر تلقائياً عبر بحث ثنائي حتى تتسع الصفحة كاملة بين الترويسة العلوية والمشغل/الشريط السفلي دون قص، مع `NestedScrollConnection` للانتقال السلس عند حدود السور.
+  - تصحيح اتجاه الأسهم في الواجهة العربية RTL (`Icons.Filled.KeyboardArrowRight` لزر «السابقة» يميناً و`Icons.Filled.KeyboardArrowLeft` لزر «التالية» يساراً وصفوف `SettingsMenuScreen.kt`)، وإزالة التلميح النصي الزائد أسفل إطار المصحف.
+  - تنقية الأيقونات عبر جميع الشاشات (`HomeScreen.kt`، `IbadatDashboardScreen.kt`، `DailyAdhkarScreen.kt`، `MisbahaScreen.kt`، `SettingsNotificationsSubScreen.kt`، `AdhkarPopupDialog.kt`، `SurahBenefitsSheet.kt`، `QuranReaderScreen.kt`) باستبدال `AutoAwesome` و`Psychology` و`LocalFireDepartment` و`ChildCare` بشارات وأيقونات إسلامية (`IslamicIconBadge` برسم المسبحة/نجمة ربع الحزب، `MenuBook`، `FactCheck`، `VolunteerActivism`، `NotificationsActive`).
+  - تفعيل اختيار جودة صوت القارئ (`64 / 128 / 192 / 320 kbps`) للبث المباشر عبر الإنترنت والتنزيلات معاً عبر `QuranRepository.getAyahAudioUrlOrPath` و`shouldPreferFullSurahForQuality` و`QuranAudioPlayer` (مع التراجع التلقائي عند تعذر مصدر) وإضافة `QuranViewModel.setStreamingAudioQuality` وبطاقات اختيار الجودة في `SettingsAudioSubScreen.kt` وقائمة الجودة السريعة في مشغل القارئ.
+  - إضافة اختبارات في `PhaseFeaturesTest.kt` للتحقق من روابط الجودات، ملاءمة صفحة المصحف، اتجاه السحب، وواجهة اختيار الجودة.
+- **الملفات المعدلة:**
+  - `app/src/main/java/com/example/ui/screens/QuranReaderScreen.kt`, `HomeScreen.kt`, `IbadatDashboardScreen.kt`, `DailyAdhkarScreen.kt`, `MisbahaScreen.kt` (تعديل)
+  - `app/src/main/java/com/example/ui/screens/settings/SettingsMenuScreen.kt`, `SettingsAudioSubScreen.kt`, `SettingsNotificationsSubScreen.kt` (تعديل)
+  - `app/src/main/java/com/example/ui/components/AdhkarPopupDialog.kt`, `SurahBenefitsSheet.kt` (تعديل)
+  - `app/src/main/java/com/example/data/repository/QuranRepository.kt`, `app/src/main/java/com/example/service/QuranAudioPlayer.kt`, `app/src/main/java/com/example/viewmodel/QuranViewModel.kt` (تعديل)
+  - `app/src/test/java/com/example/PhaseFeaturesTest.kt` (تعديل)
+- **المشاكل التي واجهتنا:**
+  - `AutoMirrored` لأيقونات الأسهم يعكسها في RTL، مما جعل الأسهم تشير عكس «السابقة/التالية»؛ وكذلك عدم وجود `setStreamingAudioQuality` في `QuranViewModel` أثناء خطوة وسطية قبل إكمال طبقة الصوتيات.
+- **الحلول:** استخدام `Icons.Filled.KeyboardArrowRight/Left` الصريحة في RTL وإكمال منطق البث متعدد الجودات في `QuranRepository` و`QuranAudioPlayer` و`QuranViewModel`.
+- **حالة المشروع بعد هذا الأمر:** يعمل (تم التحقق من البناء ونجاح جميع اختبارات Robolectric والواجهة).
+- **الخطوة التالية المقترحة:** مراجعة المستخدم للتجربة ومتابعة اعتماد دفعات فوائد السور الـ 94 المتبقية.
+
+---
+
+## [2026-12-05 07:20] - الحفاظ على موضع التلاوة الدقيق عند تغيير جودة صوت القارئ
+- **الطلب:** منع رجوع التلاوة إلى بداية السورة عند تغيير جودة البث الصوتي أثناء القراءة أو التوقف المؤقت، بحيث يتوقف البث القديم فوراً ويستأنف القارئ من نفس الآية ونفس التكرار واللحظة بالضبط.
+- **ما تم تنفيذه:**
+  - إضافة بنية `PlaybackResumeAnchor` ودالة `captureResumeAnchor()` في `QuranAudioPlayer` لالتقاط السورة، رقم الآية، رقم تكرار الآية، والموضع بالمللي ثانية داخل الآية أو السورة الكاملة، وإيقاف البث القديم فوراً عند تبديل الجودة في `syncOptions`.
+  - تحديث `playSurahFromAyahInternal` و`startFullSurahSyncedPlayback` لحل توقيت الآية والمللي ثانية وتمريرها لـ `ExoPlayer` (`setMediaItems` / `setMediaItem(item, seekMs)`) قبل بدء التشغيل، ومنع قراءات التخزين المؤقت `0ms` من إعادة تعيين `currentAyahInSurah` إلى الآية الأولى، وحفظ الموضع أثناء التبديل السريع أو التحول لمصدر بديل.
+  - تحديث `QuranViewModel.setStreamingAudioQuality` لاستدعاء `audioPlayer.syncOptions` بشكل فوري متزامن قبل الحفظ في `DataStore` وإزالة إعادة التشغيل المزدوجة التي كانت تسبب سباقاً وإرجاع الموضع.
+  - إضافة اختبار Robolectric في `PhaseFeaturesTest.kt` للتحقق من بقاء السورة والآية وتكرار الآية والموضع عند التبديل من `128 -> 64 -> 192 kbps`.
+- **الملفات المعدلة:**
+  - `app/src/main/java/com/example/service/QuranAudioPlayer.kt` (تعديل)
+  - `app/src/main/java/com/example/viewmodel/QuranViewModel.kt` (تعديل)
+  - `app/src/test/java/com/example/PhaseFeaturesTest.kt` (تعديل)
+  - `DOCUMENTATION.md` (تعديل — إضافة سجل جديد)
+- **المشاكل التي واجهتنا:** إعادة التشغيل المزدوجة عبر `DataStore`، وتمرير إزاحة `0L` ثابتة في وضع الآيات، والبدء من `0:00` أثناء جلب توقيتات السورة الكاملة.
+- **الحلول:** توحيد إعادة التحميل داخل `syncOptions` مع تثبيت نقطة الاستئناف قبل التعديل وتمرير الإزاحة مباشرة إلى `ExoPlayer`.
+- **حالة المشروع بعد هذا الأمر:** يعمل (تم التحقق من البناء واختبارات الوحدة).
+- **الخطوة التالية المقترحة:** استكمال مراجعة نموذج قصة الكهف واعتماد دفعات السور الـ 94 المتبقية.

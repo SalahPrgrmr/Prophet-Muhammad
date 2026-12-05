@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -258,7 +257,7 @@ fun SurahBenefitsSheet(
             if (data.benefits.isEmpty()) {
               item {
                 HonestInfoBannerCard(
-                  icon = Icons.Default.AutoAwesome,
+                  icon = Icons.AutoMirrored.Filled.MenuBook,
                   text = if (data.isComplete) {
                     "لم يثبت حديث صحيح مخصص في فضل هذه السورة، ويمكنك الاطلاع على مقاصدها العامة في قسم القصص والعبر."
                   } else {

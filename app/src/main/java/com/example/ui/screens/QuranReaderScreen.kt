@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,8 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdded
@@ -40,15 +39,18 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -88,6 +90,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,18 +107,26 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -338,7 +349,7 @@ fun QuranReaderScreen(
               modifier = Modifier.size(32.dp).testTag("quran_memorization_toggle"),
             ) {
               Icon(
-                Icons.Default.Psychology,
+                if (state.memorizationEnabled) Icons.Default.VisibilityOff else Icons.Default.FactCheck,
                 contentDescription = "وضع الحفظ",
                 tint = if (state.memorizationEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
@@ -492,9 +503,62 @@ fun QuranReaderScreen(
                 }
               }
 
+              val density = LocalDensity.current
+              val boundaryThresholdPx = with(density) { 72.dp.toPx() }
+              var edgeDragAccumPx by remember(state.surahNumber, pagerState.currentPage) {
+                mutableFloatStateOf(0f)
+              }
+              val boundaryNestedScroll = remember(
+                state.surahNumber,
+                pagerState,
+                pageNumbers.size,
+                boundaryThresholdPx,
+              ) {
+                object : NestedScrollConnection {
+                  override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                  ): Offset {
+                    if (source == NestedScrollSource.UserInput) {
+                      if (pagerState.currentPage == pageNumbers.lastIndex &&
+                        available.x > 0f &&
+                        state.surahNumber < 114
+                      ) {
+                        edgeDragAccumPx = (edgeDragAccumPx + available.x).coerceAtLeast(0f)
+                        if (edgeDragAccumPx >= boundaryThresholdPx) {
+                          edgeDragAccumPx = 0f
+                          viewModel.openAdjacentSurah(true)
+                        }
+                      } else if (pagerState.currentPage == 0 &&
+                        available.x < 0f &&
+                        state.surahNumber > 1
+                      ) {
+                        edgeDragAccumPx = (edgeDragAccumPx + available.x).coerceAtMost(0f)
+                        if (edgeDragAccumPx <= -boundaryThresholdPx) {
+                          edgeDragAccumPx = 0f
+                          viewModel.openAdjacentSurah(false)
+                        }
+                      } else if (consumed.x != 0f) {
+                        edgeDragAccumPx = 0f
+                      }
+                    }
+                    return Offset.Zero
+                  }
+
+                  override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    edgeDragAccumPx = 0f
+                    return Velocity.Zero
+                  }
+                }
+              }
+
               HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                  .fillMaxSize()
+                  .nestedScroll(boundaryNestedScroll)
+                  .testTag("real_mushaf_pager"),
               ) { pageIdx ->
                 val currentPageNum = pageNumbers[pageIdx]
                 val pageAyahs = pages[currentPageNum].orEmpty()
@@ -577,13 +641,12 @@ fun QuranReaderScreen(
             }
             if (state.selectedPageIndex == 0) {
               BasmalahHeader(
-                surahName = "سورة ${state.surahNameAr}",
                 revelationType = state.revelationType,
                 ayahCount = state.ayahCount,
                 showBasmalah = state.surahNumber != 9 && state.surahNumber != 1,
                 compact = true,
               )
-              Spacer(Modifier.height(8.dp))
+              Spacer(Modifier.height(6.dp))
             }
             Surface(
               color = MaterialTheme.colorScheme.surface,
@@ -690,10 +753,10 @@ fun QuranReaderScreen(
           ) {
             item {
               BasmalahHeader(
-                surahName = "سورة ${state.surahNameAr}",
                 revelationType = state.revelationType,
                 ayahCount = state.ayahCount,
                 showBasmalah = state.surahNumber != 9 && state.surahNumber != 1,
+                compact = true,
               )
             }
             items(state.ayahs, key = { it.ayahNumberInSurah }) { ayah ->
@@ -874,6 +937,7 @@ fun QuranReaderScreen(
       ) {
         var showSpeedMenu by remember { mutableStateOf(false) }
         var showRepeatCountMenu by remember { mutableStateOf(false) }
+        var showQualityMenu by remember { mutableStateOf(false) }
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
           playerState.errorMessage?.let { err ->
             Row(
@@ -1087,6 +1151,33 @@ fun QuranReaderScreen(
                         onClick = {
                           showSpeedMenu = false
                           viewModel.setPlaybackSpeed(spd)
+                        },
+                      )
+                    }
+                  }
+                }
+              }
+              item {
+                Box {
+                  CompactReaderModePill(
+                    selected = settings.downloadQualityKbps != 128,
+                    label = "${settings.downloadQualityKbps} kbps",
+                    icon = Icons.Default.GraphicEq,
+                    onClick = { showQualityMenu = true },
+                    modifier = Modifier.testTag("quran_player_quality_pill"),
+                  )
+                  DropdownMenu(expanded = showQualityMenu, onDismissRequest = { showQualityMenu = false }) {
+                    listOf(
+                      64 to "64 kbps — اقتصادي للإنترنت الضعيف",
+                      128 to "128 kbps — متوازن (موصى به)",
+                      192 to "192 kbps — جودة عالية",
+                      320 to "320 kbps — فائقة (للقرّاء الداعمين)",
+                    ).forEach { (kbps, title) ->
+                      DropdownMenuItem(
+                        text = { Text(title) },
+                        onClick = {
+                          showQualityMenu = false
+                          viewModel.setStreamingAudioQuality(kbps)
                         },
                       )
                     }
@@ -1446,7 +1537,7 @@ private fun SurahFooterNavigationRow(
         onClick = onPrevSurah,
         modifier = Modifier.weight(1f),
       ) {
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(4.dp))
         Text("سورة $prevName", maxLines = 1)
       }
@@ -1458,14 +1549,20 @@ private fun SurahFooterNavigationRow(
       ) {
         Text("التالية: $nextName", maxLines = 1)
         Spacer(Modifier.width(4.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(18.dp))
       }
     }
   }
 }
 
+private data class FittedPageTextStyle(
+  val fontSizeSp: Float,
+  val lineHeightSp: Float,
+  val overflowsAtMin: Boolean,
+)
+
 @Composable
-private fun RealMushafPageContent(
+internal fun RealMushafPageContent(
   surahNameAr: String,
   revelationType: String,
   ayahCount: Int,
@@ -1502,7 +1599,6 @@ private fun RealMushafPageContent(
     pageAyahs.firstOrNull { it.ayahNumberInSurah == readingMarkerAyah }
   } else null
 
-  val pageScrollState = rememberScrollState()
   val activeAyahNum = if (
     playerState.surahNumber == surahNumber &&
     (playerState.isPlaying || playerState.isBuffering)
@@ -1512,28 +1608,27 @@ private fun RealMushafPageContent(
     -1
   }
 
-  Column(
+  Box(
     modifier = Modifier
       .fillMaxSize()
-      .verticalScroll(pageScrollState)
-      .padding(horizontal = 8.dp, vertical = 6.dp),
+      .padding(horizontal = 8.dp, vertical = 4.dp),
   ) {
     Surface(
       color = parchmentColor,
       shape = RoundedCornerShape(16.dp),
       shadowElevation = 3.dp,
       modifier = Modifier
-        .fillMaxWidth()
+        .fillMaxSize()
         .testTag("real_mushaf_page_$pageNumber"),
     ) {
       Box(
         modifier = Modifier
-          .fillMaxWidth()
+          .fillMaxSize()
           .drawBehind {
             val outerStroke = Stroke(width = 2.dp.toPx())
             val innerStroke = Stroke(width = 1.dp.toPx())
-            val padOuter = 6.dp.toPx()
-            val padInner = 11.dp.toPx()
+            val padOuter = 5.dp.toPx()
+            val padInner = 9.dp.toPx()
             drawRoundRect(
               color = goldAccent.copy(alpha = 0.72f),
               topLeft = Offset(padOuter, padOuter),
@@ -1549,9 +1644,9 @@ private fun RealMushafPageContent(
               style = innerStroke,
             )
           }
-          .padding(horizontal = 18.dp, vertical = 16.dp),
+          .padding(horizontal = 15.dp, vertical = 12.dp),
       ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxSize()) {
           // Authentic Top Mushaf Header Bar: Juz | Live Sync / Reading Marker Badge | Surah
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1576,7 +1671,7 @@ private fun RealMushafPageContent(
                 shape = RoundedCornerShape(8.dp),
               ) {
                 Text(
-                  text = "🔊 يتلى: آية ${ArabicTextFormatter.toArabicDigits(activeAyahNum)}",
+                  text = "يتلى: آية ${ArabicTextFormatter.toArabicDigits(activeAyahNum)}",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurface,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1588,7 +1683,7 @@ private fun RealMushafPageContent(
                 shape = RoundedCornerShape(8.dp),
               ) {
                 Text(
-                  text = "🔖 موضع القراءة: آية ${ArabicTextFormatter.toArabicDigits(markerOnThisPage.ayahNumberInSurah)}",
+                  text = "موضع القراءة: آية ${ArabicTextFormatter.toArabicDigits(markerOnThisPage.ayahNumberInSurah)}",
                   style = MaterialTheme.typography.labelSmall,
                   color = borderPrimary,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1609,22 +1704,21 @@ private fun RealMushafPageContent(
             }
           }
 
-          Spacer(Modifier.height(6.dp))
+          Spacer(Modifier.height(4.dp))
           HorizontalDivider(color = goldAccent.copy(alpha = 0.45f))
-          Spacer(Modifier.height(6.dp))
+          Spacer(Modifier.height(4.dp))
 
           if (pageIndex == 0) {
             BasmalahHeader(
-              surahName = "سورة $surahNameAr",
               revelationType = revelationType,
               ayahCount = ayahCount,
               showBasmalah = surahNumber != 9 && surahNumber != 1,
               compact = true,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
           }
 
-          // Continuous Flowing Inline Quranic Text with Interactive Tap-Per-Ayah & Translucent Highlighting
+          // Continuous Flowing Inline Quranic Text with Viewport Auto-Fit & Interactive Tap-Per-Ayah
           val activeSheetAyahNum = state.activeTafsirAyah?.takeIf { it.surahNumber == surahNumber }?.ayahNumberInSurah ?: -1
 
           val annotatedPage = remember(
@@ -1676,60 +1770,134 @@ private fun RealMushafPageContent(
             }
           }
 
-          var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-          var textTopInColumnPx by remember { mutableIntStateOf(0) }
+          val textMeasurer = rememberTextMeasurer()
+          val baseBodyStyle = MaterialTheme.typography.bodyLarge
 
-          LaunchedEffect(activeAyahNum, textLayoutResult, pageNumber) {
-            val layout = textLayoutResult ?: return@LaunchedEffect
-            if (activeAyahNum <= 0 || layout.layoutInput.text.length != annotatedPage.length || annotatedPage.isEmpty()) {
-              return@LaunchedEffect
+          BoxWithConstraints(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+          ) {
+            val maxW = constraints.maxWidth
+            val maxH = constraints.maxHeight
+            val preferredMaxSp = (fontSizeSp + 6).coerceIn(16, 30).toFloat()
+            val preferredLineRatio = lineHeightMultiplier.coerceIn(1.36f, 1.58f)
+
+            val fittedStyle = remember(
+              annotatedPage,
+              maxW,
+              maxH,
+              fontFamily,
+              preferredMaxSp,
+              preferredLineRatio,
+            ) {
+              if (maxW <= 0 || maxH <= 0 || annotatedPage.isEmpty()) {
+                FittedPageTextStyle(
+                  fontSizeSp = preferredMaxSp.coerceAtMost(22f),
+                  lineHeightSp = preferredMaxSp.coerceAtMost(22f) * preferredLineRatio,
+                  overflowsAtMin = false,
+                )
+              } else {
+                val minSp = 9.5f
+                val maxSp = preferredMaxSp.coerceAtLeast(minSp)
+                fun lineHeightFor(sp: Float): Float {
+                  val t = ((sp - minSp) / (maxSp - minSp).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                  val ratio = 1.24f + t * (preferredLineRatio - 1.24f)
+                  return sp * ratio
+                }
+
+                fun fits(sp: Float): Boolean {
+                  val lh = lineHeightFor(sp)
+                  val result = textMeasurer.measure(
+                    text = annotatedPage,
+                    style = baseBodyStyle.merge(
+                      TextStyle(
+                        fontFamily = fontFamily,
+                        fontSize = sp.sp,
+                        lineHeight = lh.sp,
+                        textAlign = TextAlign.Justify,
+                      ),
+                    ),
+                    constraints = Constraints(maxWidth = maxW),
+                  )
+                  return result.size.height <= maxH
+                }
+
+                if (!fits(minSp)) {
+                  FittedPageTextStyle(
+                    fontSizeSp = minSp,
+                    lineHeightSp = lineHeightFor(minSp),
+                    overflowsAtMin = true,
+                  )
+                } else {
+                  var low = minSp
+                  var high = maxSp
+                  var best = minSp
+                  repeat(14) {
+                    val mid = (low + high) / 2f
+                    if (fits(mid)) {
+                      best = mid
+                      low = mid
+                    } else {
+                      high = mid
+                    }
+                  }
+                  FittedPageTextStyle(
+                    fontSizeSp = best,
+                    lineHeightSp = lineHeightFor(best),
+                    overflowsAtMin = false,
+                  )
+                }
+              }
             }
-            val ann = annotatedPage
-              .getStringAnnotations(tag = "AYAH", start = 0, end = annotatedPage.length)
-              .firstOrNull { it.item.toIntOrNull() == activeAyahNum }
-              ?: return@LaunchedEffect
-            runCatching {
-              val safeOffset = ann.start.coerceIn(0, annotatedPage.length - 1)
-              val line = layout.getLineForOffset(safeOffset)
-              val lineTop = layout.getLineTop(line).toInt()
-              val targetY = (textTopInColumnPx + lineTop - 160).coerceAtLeast(0)
-              pageScrollState.animateScrollTo(targetY)
+
+            var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+            val overflowScrollState = rememberScrollState()
+            val textContainerModifier = if (fittedStyle.overflowsAtMin) {
+              Modifier
+                .fillMaxSize()
+                .verticalScroll(overflowScrollState)
+            } else {
+              Modifier.fillMaxWidth()
+            }
+
+            Box(
+              modifier = textContainerModifier,
+              contentAlignment = if (fittedStyle.overflowsAtMin) Alignment.TopCenter else Alignment.Center,
+            ) {
+              Text(
+                text = annotatedPage,
+                style = baseBodyStyle.copy(
+                  fontFamily = fontFamily,
+                  fontSize = fittedStyle.fontSizeSp.sp,
+                  lineHeight = fittedStyle.lineHeightSp.sp,
+                ),
+                textAlign = TextAlign.Justify,
+                onTextLayout = { textLayoutResult = it },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .pointerInput(pageAyahs, annotatedPage) {
+                    detectTapGestures { offset ->
+                      val layout = textLayoutResult ?: return@detectTapGestures
+                      val charOffset = layout.getOffsetForPosition(offset)
+                      val tappedAyahNum = annotatedPage
+                        .getStringAnnotations(tag = "AYAH", start = charOffset, end = charOffset)
+                        .firstOrNull()
+                        ?.item
+                        ?.toIntOrNull()
+                      if (tappedAyahNum != null) {
+                        pageAyahs.firstOrNull { it.ayahNumberInSurah == tappedAyahNum }?.let(onTapAyah)
+                      }
+                    }
+                  },
+              )
             }
           }
 
-          Text(
-            text = annotatedPage,
-            style = MaterialTheme.typography.bodyLarge.copy(
-              fontFamily = fontFamily,
-              fontSize = (fontSizeSp + 3).sp,
-              lineHeight = ((fontSizeSp + 3) * (lineHeightMultiplier + 0.15f)).sp,
-            ),
-            textAlign = TextAlign.Justify,
-            onTextLayout = { textLayoutResult = it },
-            modifier = Modifier
-              .fillMaxWidth()
-              .onGloballyPositioned { coords ->
-                textTopInColumnPx = coords.positionInParent().y.toInt()
-              }
-              .pointerInput(pageAyahs, annotatedPage) {
-                detectTapGestures { offset ->
-                  val layout = textLayoutResult ?: return@detectTapGestures
-                  val charOffset = layout.getOffsetForPosition(offset)
-                  val tappedAyahNum = annotatedPage
-                    .getStringAnnotations(tag = "AYAH", start = charOffset, end = charOffset)
-                    .firstOrNull()
-                    ?.item
-                    ?.toIntOrNull()
-                  if (tappedAyahNum != null) {
-                    pageAyahs.firstOrNull { it.ayahNumberInSurah == tappedAyahNum }?.let(onTapAyah)
-                  }
-                }
-              },
-          )
-
-          Spacer(Modifier.height(16.dp))
+          Spacer(Modifier.height(4.dp))
           HorizontalDivider(color = goldAccent.copy(alpha = 0.45f))
-          Spacer(Modifier.height(8.dp))
+          Spacer(Modifier.height(4.dp))
 
           // Bottom Mushaf Page Number & Turn Controls (transitions to adjacent Surahs on boundary pages)
           Row(
@@ -1740,8 +1908,9 @@ private fun RealMushafPageContent(
             TextButton(
               onClick = { if (pageIndex > 0) onPrevPage() else onPrevSurah() },
               enabled = pageIndex > 0 || surahNumber > 1,
+              modifier = Modifier.testTag("mushaf_prev_btn"),
             ) {
-              Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة أو السورة السابقة")
+              Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "الصفحة أو السورة السابقة")
               Text(
                 text = if (pageIndex > 0) "السابقة" else "السورة السابقة",
                 style = MaterialTheme.typography.labelMedium,
@@ -1764,27 +1933,18 @@ private fun RealMushafPageContent(
             TextButton(
               onClick = { if (pageIndex < totalPages - 1) onNextPage() else onNextSurah() },
               enabled = pageIndex < totalPages - 1 || surahNumber < 114,
+              modifier = Modifier.testTag("mushaf_next_btn"),
             ) {
               Text(
                 text = if (pageIndex < totalPages - 1) "التالية" else "السورة التالية",
                 style = MaterialTheme.typography.labelMedium,
               )
-              Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "الصفحة أو السورة التالية")
+              Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "الصفحة أو السورة التالية")
             }
           }
         }
       }
     }
-
-    Spacer(Modifier.height(6.dp))
-    Text(
-      text = "اسحب يميناً أو يساراً لتقليب صفحات المصحف • اضغط على أي آية للتفسير أو وضع علامة القراءة الشفافة",
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
-      modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(Modifier.height(10.dp))
   }
 }
 

@@ -20,10 +20,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -294,7 +293,8 @@ fun HomeScreen(
           HomeFeatureTile(
             title = "الأذكار اليومية",
             subtitle = "أُنجز اليوم: ${ibadatStats.today.adhkarCompletedCount} ذكراً",
-            icon = Icons.Default.AutoAwesome,
+            icon = Icons.Default.Mosque,
+            iconKind = IslamicIconKind.STAR,
             onClick = onOpenAdhkar,
             modifier = Modifier.weight(1f).testTag("home_adhkar_tile"),
           )
@@ -313,7 +313,8 @@ fun HomeScreen(
           HomeFeatureTile(
             title = "المسبحة النورانية",
             subtitle = "الرصيد: ${settings.misbahaTotalCount} تسبيحة",
-            icon = Icons.Default.AutoAwesome,
+            icon = Icons.Default.Mosque,
+            iconKind = IslamicIconKind.MISBAHA,
             onClick = onOpenMisbaha,
             modifier = Modifier.weight(1f).testTag("home_misbaha_tile"),
           )
@@ -332,7 +333,7 @@ fun HomeScreen(
           HomeFeatureTile(
             title = "ركن النشء والقصص",
             subtitle = "قصص نبوية وأدعية مبسطة",
-            icon = Icons.Default.ChildCare,
+            icon = Icons.AutoMirrored.Filled.MenuBook,
             onClick = { onOpenCompanion(0) },
             modifier = Modifier.weight(1f).testTag("home_kids_tile"),
           )
@@ -546,6 +547,7 @@ private fun HomeFeatureTile(
   icon: ImageVector,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  iconKind: IslamicIconKind? = null,
 ) {
   Card(
     modifier = modifier.clickable(onClick = onClick),
@@ -556,7 +558,15 @@ private fun HomeFeatureTile(
       modifier = Modifier.padding(12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+      if (iconKind != null) {
+        IslamicIconBadge(
+          kind = iconKind,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(28.dp),
+        )
+      } else {
+        Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+      }
       Spacer(Modifier.width(10.dp))
       Column {
         Text(title, style = MaterialTheme.typography.labelLarge)

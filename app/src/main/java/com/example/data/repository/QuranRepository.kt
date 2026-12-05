@@ -17,6 +17,7 @@ import com.example.data.model.AyahItem
 import com.example.data.remote.NetworkModule
 import com.example.data.remote.QuranApiService
 import com.example.data.seed.QuranMetaSeedData
+import com.example.util.ArabicTextFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -109,12 +110,23 @@ class QuranRepository(
 
         val entities = uthmaniResp.data.ayahs.map { dto ->
           val hasSajdah = dto.sajda == true || (dto.sajda is Map<*, *>)
+          val cleanUthmani = ArabicTextFormatter.stripLeadingBasmalahFromAyah1(
+            surahNumber = surahNumber,
+            ayahNumberInSurah = dto.numberInSurah,
+            rawText = dto.text,
+          )
+          val rawSimple = simpleByNum[dto.numberInSurah]?.text ?: stripArabicDiacritics(cleanUthmani)
+          val cleanSimple = ArabicTextFormatter.stripLeadingBasmalahFromAyah1(
+            surahNumber = surahNumber,
+            ayahNumberInSurah = dto.numberInSurah,
+            rawText = rawSimple,
+          )
           CachedAyahEntity(
             surahNumber = surahNumber,
             ayahNumberInSurah = dto.numberInSurah,
             globalNumber = dto.number,
-            textUthmani = dto.text,
-            textSimple = simpleByNum[dto.numberInSurah]?.text ?: stripArabicDiacritics(dto.text),
+            textUthmani = cleanUthmani,
+            textSimple = cleanSimple,
             page = dto.page,
             juz = dto.juz,
             hizbQuarter = dto.hizbQuarter,
@@ -744,6 +756,12 @@ class QuranRepository(
       .trim()
   }
 
+  fun shouldPreferFullSurahForQuality(reciterId: String, preferredKbps: Int): Boolean {
+    val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId } ?: return false
+    return reciter.isFullSurahOnly ||
+      (preferredKbps >= 128 && reciter.mp3QuranSlug != null && reciter.bitrate < 128)
+  }
+
   fun getAyahAudioUrlOrPath(
     reciterId: String,
     surahNumber: Int,
@@ -757,13 +775,14 @@ class QuranRepository(
     }
     val reciter = QuranMetaSeedData.reciters.firstOrNull { it.id == reciterId }
     if (reciter?.everyAyahFolder != null) {
+      val selectedFolder = everyAyahQualityVariant(reciterId, preferredKbps) ?: reciter.everyAyahFolder
       val s3 = surahNumber.toString().padStart(3, '0')
       val a3 = ayahNumberInSurah.toString().padStart(3, '0')
-      return "https://everyayah.com/data/${reciter.everyAyahFolder}/$s3$a3.mp3"
+      return "https://everyayah.com/data/$selectedFolder/$s3$a3.mp3"
     }
     val netId = reciter?.islamicNetworkId
     if (netId != null) {
-      val bitrate = reciter.bitrate
+      val bitrate = if (preferredKbps <= 64) 64 else 128
       return "https://cdn.islamic.network/quran/audio/$bitrate/$netId/$globalAyahNumber.mp3"
     }
     return getFullSurahAudioUrlOrPath(reciterId, surahNumber)
@@ -781,6 +800,11 @@ class QuranRepository(
     if (netId != null) {
       return "https://cdn.islamic.network/quran/audio/${reciter.bitrate}/$netId/$globalAyahNumber.mp3"
     }
+    if (reciter.everyAyahFolder != null) {
+      val s3 = surahNumber.toString().padStart(3, '0')
+      val a3 = ayahNumberInSurah.toString().padStart(3, '0')
+      return "https://everyayah.com/data/${reciter.everyAyahFolder}/$s3$a3.mp3"
+    }
     return getFullSurahAudioUrlOrPath(reciterId, surahNumber)
   }
 
@@ -795,24 +819,24 @@ class QuranRepository(
     val s3 = surahNumber.toString().padStart(3, '0')
     val a3 = ayahNumberInSurah.toString().padStart(3, '0')
     val netBitrate = when {
-      qualityKbps >= 192 -> 192
+      qualityKbps >= 192 && reciterId in setOf("ar.abdulbasitmurattal", "ar.abdurrahmaansudais") -> 192
       qualityKbps >= 128 -> 128
       else -> 64
     }
     return buildList {
-      val netId = reciter?.islamicNetworkId
-      if (netId != null) {
-        add("https://cdn.islamic.network/quran/audio/$netBitrate/$netId/$globalAyahNumber.mp3")
-      }
       val folder = reciter?.everyAyahFolder
       if (folder != null) {
         val altFolder = everyAyahQualityVariant(reciterId, qualityKbps)
-        if (altFolder != null && altFolder != folder) {
+        if (altFolder != null) {
           add("https://everyayah.com/data/$altFolder/$s3$a3.mp3")
         }
-        add("https://everyayah.com/data/$folder/$s3$a3.mp3")
+        if (altFolder != folder) {
+          add("https://everyayah.com/data/$folder/$s3$a3.mp3")
+        }
       }
+      val netId = reciter?.islamicNetworkId
       if (netId != null) {
+        add("https://cdn.islamic.network/quran/audio/$netBitrate/$netId/$globalAyahNumber.mp3")
         add("https://cdn.islamic.network/quran/audio/${reciter.bitrate}/$netId/$globalAyahNumber.mp3")
       }
     }.distinct()
@@ -821,9 +845,18 @@ class QuranRepository(
   private fun everyAyahQualityVariant(reciterId: String, qualityKbps: Int): String? = when (reciterId) {
     "ar.alafasy" -> if (qualityKbps <= 64) "Alafasy_64kbps" else "Alafasy_128kbps"
     "ar.husary" -> if (qualityKbps <= 64) "Husary_64kbps" else "Husary_128kbps"
-    "ar.abdulbasitmurattal" -> if (qualityKbps >= 192) "Abdul_Basit_Murattal_192kbps" else "Abdul_Basit_Murattal_64kbps"
+    "ar.abdulbasitmurattal" -> if (qualityKbps <= 64) "Abdul_Basit_Murattal_64kbps" else "Abdul_Basit_Murattal_192kbps"
     "ar.abdurrahmaansudais" -> if (qualityKbps <= 64) "Abdurrahmaan_As-Sudais_64kbps" else "Abdurrahmaan_As-Sudais_192kbps"
+    "ar.saoodshuraym" -> if (qualityKbps <= 64) "Saood_ash-Shuraym_64kbps" else "Saood_ash-Shuraym_128kbps"
+    "ar.mahermuaiqly" -> if (qualityKbps <= 64) "Maher_AlMuaiqly_64kbps" else "MaherAlMuaiqly128kbps"
     "ar.hudhaify" -> if (qualityKbps <= 64) "Hudhaify_64kbps" else "Hudhaify_128kbps"
+    "ar.ahmedajamy" -> if (qualityKbps <= 64) "Ahmed_ibn_Ali_al-Ajamy_64kbps_QuranExplorer.Com" else "Ahmed_ibn_Ali_al-Ajamy_128kbps_ketaballah.net"
+    "ar.muhammadjibreel" -> if (qualityKbps <= 64) "Muhammad_Jibreel_64kbps" else "Muhammad_Jibreel_128kbps"
+    "muhammad_ayyoub" -> if (qualityKbps <= 64) "Muhammad_Ayyoub_64kbps" else "Muhammad_Ayyoub_128kbps"
+    "shatri" -> if (qualityKbps <= 64) "Abu_Bakr_Ash-Shaatree_64kbps" else "Abu_Bakr_Ash-Shaatree_128kbps"
+    "hani_rifai" -> if (qualityKbps <= 64) "Hani_Rifai_64kbps" else "Hani_Rifai_192kbps"
+    "basfar" -> if (qualityKbps <= 64) "Abdullah_Basfar_64kbps" else "Abdullah_Basfar_192kbps"
+    "minshawi_mujawwad" -> if (qualityKbps <= 64) "Minshawy_Mujawwad_64kbps" else "Minshawy_Mujawwad_192kbps"
     else -> null
   }
 
@@ -1130,8 +1163,8 @@ class QuranRepository(
     surahNumber = surahNumber,
     ayahNumberInSurah = ayahNumberInSurah,
     globalNumber = globalNumber,
-    textUthmani = textUthmani,
-    textSimple = textSimple,
+    textUthmani = ArabicTextFormatter.stripLeadingBasmalahFromAyah1(surahNumber, ayahNumberInSurah, textUthmani),
+    textSimple = ArabicTextFormatter.stripLeadingBasmalahFromAyah1(surahNumber, ayahNumberInSurah, textSimple),
     page = page,
     juz = juz,
     hizbQuarter = hizbQuarter,

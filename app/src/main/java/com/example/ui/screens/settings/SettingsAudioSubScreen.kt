@@ -250,17 +250,10 @@ fun SettingsAudioSubScreen(
         Text("القارئ عند عدم الاتصال: $offlineReciterName")
       }
 
-      Text("جودة التنزيل الافتراضية للسور:", style = MaterialTheme.typography.bodySmall)
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(listOf(64, 128, 192, 320)) { kbps ->
-          FilterChip(
-            selected = settings.downloadQualityKbps == kbps,
-            onClick = { viewModel.setDownloadQualityKbps(kbps) },
-            label = { Text("$kbps kbps") },
-            modifier = Modifier.testTag("settings_quality_$kbps"),
-          )
-        }
-      }
+      ReciterAudioQualitySection(
+        selectedQualityKbps = settings.downloadQualityKbps,
+        onSelectQuality = viewModel::setDownloadQualityKbps,
+      )
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -550,6 +543,69 @@ private fun ReciterPickerDialog(
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } },
   )
+}
+
+@Composable
+internal fun ReciterAudioQualitySection(
+  selectedQualityKbps: Int,
+  onSelectQuality: (Int) -> Unit,
+) {
+  Text(
+    text = "جودة صوت القارئ (الاستماع والتنزيل حسب سرعة الإنترنت):",
+    style = MaterialTheme.typography.labelLarge,
+    fontWeight = FontWeight.SemiBold,
+  )
+  Text(
+    text = "تُطبّق الجودة المختارة فوراً على التلاوة المباشرة عبر الإنترنت وكذلك عند تنزيل السور، مع اختيار أقرب جودة أعلى متوفرة تلقائياً لكل قارئ.",
+    style = MaterialTheme.typography.labelSmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+  val audioQualityOptions = listOf(
+    Triple(64, "جودة اقتصادية (64 kbps)", "مناسبة للإنترنت الضعيف أو توفير استهلاك البيانات"),
+    Triple(128, "جودة متوازنة وموصى بها (128 kbps)", "صوت واضح وسرعة تحميل ممتازة لمعظم الشبكات"),
+    Triple(192, "جودة عالية النقاء (192 kbps)", "وضوح أعلى للإنترنت الجيد (متوفرة لأغلب القراء)"),
+    Triple(320, "أعلى جودة متاحة (320 kbps)", "للإنترنت السريع؛ يُستخدم أعلى بث متاح للقارئ"),
+  )
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    audioQualityOptions.forEach { (kbps, titleAr, descAr) ->
+      val selected = selectedQualityKbps == kbps
+      Surface(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clickable { onSelectQuality(kbps) }
+          .testTag("settings_quality_$kbps"),
+        color = if (selected) {
+          MaterialTheme.colorScheme.primaryContainer
+        } else {
+          MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        shape = RoundedCornerShape(12.dp),
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = titleAr,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
+            Text(
+              text = descAr,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          if (selected) {
+            Icon(Icons.Default.CheckCircle, contentDescription = "محدد", tint = MaterialTheme.colorScheme.primary)
+          }
+        }
+      }
+    }
+  }
 }
 
 private fun resolveDisplayName(context: android.content.Context, uri: Uri): String? {

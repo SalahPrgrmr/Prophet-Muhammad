@@ -283,6 +283,22 @@ class QuranViewModel(
     viewModelScope.launch { settingsDataStore.updatePlaybackSpeed(speed) }
   }
 
+  fun setStreamingAudioQuality(kbps: Int) {
+    val normalized = if (kbps in listOf(64, 128, 192, 320)) kbps else 128
+    val s = settingsDataStore.settingsState.value
+    audioPlayer.syncOptions(
+      repeatSurah = s.repeatSurahEnabled,
+      autoNextSurah = s.autoPlayNextSurah,
+      ayahRepeatCount = s.ayahRepeatCount,
+      playbackSpeed = s.playbackSpeed,
+      offlinePreferredReciterId = s.offlinePreferredReciterId,
+      downloadQualityKbps = normalized,
+    )
+    viewModelScope.launch {
+      settingsDataStore.updateDownloadQualityKbps(normalized)
+    }
+  }
+
   fun playNextSurah() {
     audioPlayer.playNextSurah()
   }

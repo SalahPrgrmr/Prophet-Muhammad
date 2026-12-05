@@ -19,12 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,6 +54,8 @@ import com.example.data.repository.IbadatProgressRepository
 import com.example.data.repository.ObligatoryPrayer
 import com.example.service.IslamicCalendarAndPrayer
 import com.example.ui.components.ArabesqueCardFrame
+import com.example.ui.components.IslamicIconBadge
+import com.example.ui.components.IslamicIconKind
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.LocalIslamicColors
 import com.example.viewmodel.IbadatViewModel
@@ -119,11 +120,10 @@ fun IbadatDashboardScreen(
         ) {
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              Icon(
-                imageVector = Icons.Default.LocalFireDepartment,
-                contentDescription = "سلسلة الأيام المتتالية",
+              IslamicIconBadge(
+                kind = IslamicIconKind.STAR,
                 tint = extra.goldAccent,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(26.dp),
               )
               Text(
                 text = "سلسلة المواظبة: ${stats.streakDays} أيام",
@@ -413,7 +413,7 @@ fun IbadatDashboardScreen(
           onClick = onOpenAdhkar,
           modifier = Modifier.weight(1f).testTag("ibadat_open_adhkar_btn"),
         ) {
-          Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+          Icon(Icons.Default.VolunteerActivism, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
           Text("الأذكار اليومية")
         }
